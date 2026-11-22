@@ -31,9 +31,13 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
     /*
      * The gate's cap and the API's lock timeout are coupled. At green, the second of
      * T15's two requests waits in sp_getapplock while the gate holds the first one's
-     * target roles read, for up to GateCap. So GateCap (2 s) must stay well under the
-     * users lock timeout (5 s, UserAccessStore.UsersLockSql, @LockTimeout = 5000), or
-     * T15 turns into a 503 at green. Change the two together.
+     * target roles read. The hold ends shortly (WaiterSettle) after the second request is
+     * seen waiting in the lock: its lock call started and has not returned while the
+     * first one's has. A lock that lets both requests through returns both calls at once,
+     * so the gate keeps the full GateCap window for the second read (pair), and T15 still
+     * catches it. The cap is the fallback, and GateCap (2 s) must still stay well under
+     * the users lock timeout (5 s, UserAccessStore.UsersLockSql, @LockTimeout = 5000), or
+     * T15 turns into a 503 whenever the cap is reached. Change the two together.
      */
     private static readonly TimeSpan GateCap = TimeSpan.FromSeconds(2);
     private const int LockTimeoutMilliseconds = 5000;
@@ -392,8 +396,9 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
     /// as ADM-07's gate filters on FROM [redirects]) and that has a parameter equal to one
     /// of the ids.
     ///
-    /// Default mode (T15): it releases what it holds when two commands have matched, or
-    /// after the cap, and then disarms. Manual mode (T16): it holds until Release(), or
+    /// Default mode (T15): it releases what it holds when two commands have matched (pair),
+    /// when one read is held and the second users-lock call has waited WaiterSettle without
+    /// returning while the first has returned (waiter), or after the cap, and then disarms. Manual mode (T16): it holds until Release(), or
     /// until the cap, and then disarms. Either way nothing later is held.
     ///
     /// While armed it also notes, without holding, each call of the users lock
@@ -525,7 +530,7 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
             }
         }
 
-        /// <summary>pair, cap, manual or disarmed.</summary>
+        /// <summary>pair, waiter, cap, manual or disarmed.</summary>
         public string? ReleaseReason
         {
             get
@@ -599,6 +604,12 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
                     _ids = null;
                     Complete("pair");
                 }
+                else
+                {
+                    TryReleaseForWaiter();
+                    if (_secondLockCallAt is not null)
+                        StartSettleTimer(_secondLockCallAt.Value + WaiterSettle - now);
+                }
             }
 
             var first = await Task.WhenAny(wait, Task.Delay(cap, CancellationToken.None));
@@ -625,7 +636,10 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
                     var now = DateTime.UtcNow;
                     _lockCalls.Add(now.ToString("HH:mm:ss.fff"));
                     if (_lockCalls.Count == 2)
+                    {
                         _secondLockCallAt = now;
+                        StartSettleTimer(WaiterSettle);
+                    }
                 }
             }
 
@@ -638,10 +652,62 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
             lock (_sync)
             {
                 if (_ids is not null && IsUsersLockCall(command))
+                {
                     _lockCallsReturned.Add(DateTime.UtcNow.ToString("HH:mm:ss.fff"));
+                    TryReleaseForWaiter();
+                }
             }
 
             return ValueTask.FromResult(result);
+        }
+
+        /// <summary>
+        /// Under _sync. Lets the held read go when the second request is waiting on the
+        /// users lock: exactly one read held, two lock calls started and exactly one
+        /// returned, and WaiterSettle passed since the second started. Never in manual mode.
+        /// </summary>
+        private void TryReleaseForWaiter()
+        {
+            if (_manual || _ids is null || _held != 1)
+                return;
+            if (_lockCalls.Count != 2 || _lockCallsReturned.Count != 1 || _secondLockCallAt is null)
+                return;
+            if (DateTime.UtcNow - _secondLockCallAt.Value < WaiterSettle)
+                return;
+            Complete("waiter");
+        }
+
+        /// <summary>
+        /// Under _sync. Checks the waiter release again once the settle has passed, for this
+        /// arm only: a timer that fires after a re-arm or a disarm does nothing.
+        /// </summary>
+        private void StartSettleTimer(TimeSpan delay)
+        {
+            if (_manual)
+                return;
+            var generation = _generation;
+            _ = SettleAsync(delay, generation);
+        }
+
+        private async Task SettleAsync(TimeSpan delay, int generation)
+        {
+            while (true)
+            {
+                if (delay > TimeSpan.Zero)
+                    await Task.Delay(delay, CancellationToken.None);
+                lock (_sync)
+                {
+                    if (_generation != generation || _secondLockCallAt is null)
+                        return;
+                    // Task.Delay can wake a little early; wait out whatever is left.
+                    delay = _secondLockCallAt.Value + WaiterSettle - DateTime.UtcNow;
+                    if (delay <= TimeSpan.Zero)
+                    {
+                        TryReleaseForWaiter();
+                        return;
+                    }
+                }
+            }
         }
 
         /// <summary>
