@@ -202,7 +202,7 @@ public sealed partial class PublicLogForgingTests(ITestOutputHelper output)
 
         var unsafeNames = scoped.Properties.Keys.Where(name => name.Any(IsUnsafe)).Select(Visible).ToList();
         Assert.True(unsafeNames.Count == 0, "Raw unsafe characters in property names: " + string.Join("; ", unsafeNames));
-        var escapedName = "k\r\nFAKE-" + marker;
+        var escapedName = "k\\r\\nFAKE-" + marker;
         Assert.True(
             scoped.Properties.TryGetValue(escapedName, out var value) && value is ScalarValue { Value: "v" },
             "No property named " + escapedName + " holding \"v\"; names: " + string.Join(", ", scoped.Properties.Keys.Select(Visible)));
