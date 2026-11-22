@@ -41,6 +41,15 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
     // T16's manual hold is released by the test; this only stops a broken run hanging.
     private static readonly TimeSpan ManualSafetyCap = TimeSpan.FromSeconds(10);
 
+    // How long after the second users-lock call starts, still unfinished, the gate waits
+    // before it lets the held read go (ADM-04-flake).
+    private static readonly TimeSpan WaiterSettle = TimeSpan.FromMilliseconds(250);
+
+    // T15's guard claims a waiter release only when the second lock call started at least
+    // WaiterSettle + GuardMargin before the cap would run out; the margin is for timer and
+    // thread-pool jitter.
+    private static readonly TimeSpan GuardMargin = TimeSpan.FromMilliseconds(750);
+
     private readonly GatedUsersFactory _factory;
     private readonly HttpClient _client;
     private readonly ITestOutputHelper _output;
@@ -100,6 +109,22 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
             var matches = _factory.Gate.Matches;
             Assert.True(matches.Count == 1, $"Expected exactly one held [AspNetUserRoles] read, got {matches.Count}. A read before the lock matches too.");
             Assert.Contains("[AspNetUserRoles]", matches[0].CommandText, StringComparison.Ordinal);
+
+            // ADM-04-flake: the held read is let go by the waiter, not the cap, whenever the
+            // second request was seen waiting on the lock early enough to tell.
+            var gate = _factory.Gate;
+            var heldAt = gate.HeldAt;
+            var secondLockCallAt = gate.SecondLockCallAt;
+            if (heldAt is not null && secondLockCallAt is not null
+                && secondLockCallAt.Value + WaiterSettle + GuardMargin <= heldAt.Value + GateCap)
+            {
+                var releasedAt = gate.ReleasedAt;
+                var held = releasedAt is null ? "never released" : $"{(releasedAt.Value - heldAt.Value).TotalMilliseconds:0} ms";
+                var lockCalls = string.Join(", ", gate.LockCalls);
+                Assert.True(gate.ReleaseReason == "waiter",
+                    $"Expected the held read to be let go by the waiter, not '{gate.ReleaseReason}': held {held}; "
+                    + $"lock calls started at {lockCalls}; at the release {gate.LockCallsStartedAtRelease} started, {gate.LockCallsFinishedAtRelease} finished.");
+            }
         }
         finally
         {
@@ -232,14 +257,25 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
     private void WriteTimeline(ConcurrentQueue<string> sent)
     {
         var lines = sent.ToList();
-        lines.AddRange(_factory.Gate.LockCalls.Select(call => $"{call} users lock requested (sp_getapplock)"));
-        lines.AddRange(_factory.Gate.Matches.Select(match => $"{match.At} matched [{match.Parameters}]: {match.CommandText.ReplaceLineEndings(" ")}"));
+        var gate = _factory.Gate;
+        lines.AddRange(gate.LockCalls.Select(call => $"{call} users lock requested (sp_getapplock)"));
+        lines.AddRange(gate.LockCallsReturned.Select(call => $"{call} users lock granted or refused (sp_getapplock returned)"));
+        lines.AddRange(gate.Matches.Select(match => $"{match.At} matched [{match.Parameters}]: {match.CommandText.ReplaceLineEndings(" ")}"));
+        var releasedAt = gate.ReleasedAt;
+        if (releasedAt is not null)
+        {
+            var heldAt = gate.HeldAt;
+            var held = heldAt is null ? "nothing held" : $"held {(releasedAt.Value - heldAt.Value).TotalMilliseconds:0} ms";
+            lines.Add($"{Stamp(releasedAt.Value)} released: {gate.ReleaseReason}, {held}");
+        }
         foreach (var line in lines.OrderBy(line => line[..12], StringComparer.Ordinal))
             _output.WriteLine(line);
         _output.WriteLine($"Matched {_factory.Gate.Matched}; gate cap {GateCap.TotalMilliseconds:0} ms.");
     }
 
-    private static string Now() => DateTime.UtcNow.ToString("HH:mm:ss.fff");
+    private static string Now() => Stamp(DateTime.UtcNow);
+
+    private static string Stamp(DateTime at) => at.ToString("HH:mm:ss.fff");
 
     private static string NewEmail(string name) =>
         "adm04-" + name + "-" + Guid.NewGuid().ToString("N")[..8] + "@digitalhub.test";
@@ -362,7 +398,11 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
     ///
     /// While armed it also notes, without holding, each call of the users lock
     /// (sp_getapplock on digitalhub:admins, a non-query command), so the log shows when
-    /// each request reached the store (C5).
+    /// each request reached the store (C5), and each such call that has returned, granted
+    /// or refused (ADM-04-flake).
+    ///
+    /// Each arm is released once, through Complete(reason): only the call that completes
+    /// the arm records the reason, the time and the lock-call counts at that moment.
     /// </summary>
     public sealed class UserRolesReadGate : DbCommandInterceptor
     {
@@ -371,10 +411,18 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
         private bool _manual;
         private TimeSpan _cap;
         private TaskCompletionSource _released = NewRelease();
+        private int _generation;
         private int _held;
         private int _matched;
         private readonly List<GateMatch> _matches = [];
         private readonly List<string> _lockCalls = [];
+        private readonly List<string> _lockCallsReturned = [];
+        private DateTime? _secondLockCallAt;
+        private DateTime? _heldAt;
+        private DateTime? _releasedAt;
+        private string? _releaseReason;
+        private int _lockCallsStartedAtRelease;
+        private int _lockCallsFinishedAtRelease;
 
         public int Matched
         {
@@ -403,10 +451,95 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
             }
         }
 
+        /// <summary>The times the users-lock calls returned while armed.</summary>
+        public IReadOnlyList<string> LockCallsReturned
+        {
+            get
+            {
+                lock (_sync)
+                    return _lockCallsReturned.ToList();
+            }
+        }
+
+        public int LockCallsStarted
+        {
+            get
+            {
+                lock (_sync)
+                    return _lockCalls.Count;
+            }
+        }
+
+        public int LockCallsFinished
+        {
+            get
+            {
+                lock (_sync)
+                    return _lockCallsReturned.Count;
+            }
+        }
+
+        public int LockCallsStartedAtRelease
+        {
+            get
+            {
+                lock (_sync)
+                    return _lockCallsStartedAtRelease;
+            }
+        }
+
+        public int LockCallsFinishedAtRelease
+        {
+            get
+            {
+                lock (_sync)
+                    return _lockCallsFinishedAtRelease;
+            }
+        }
+
+        public DateTime? SecondLockCallAt
+        {
+            get
+            {
+                lock (_sync)
+                    return _secondLockCallAt;
+            }
+        }
+
+        /// <summary>When the first matching read was held.</summary>
+        public DateTime? HeldAt
+        {
+            get
+            {
+                lock (_sync)
+                    return _heldAt;
+            }
+        }
+
+        public DateTime? ReleasedAt
+        {
+            get
+            {
+                lock (_sync)
+                    return _releasedAt;
+            }
+        }
+
+        /// <summary>pair, cap, manual or disarmed.</summary>
+        public string? ReleaseReason
+        {
+            get
+            {
+                lock (_sync)
+                    return _releaseReason;
+            }
+        }
+
         public void Arm(IEnumerable<string> ids, TimeSpan cap, bool manual)
         {
             lock (_sync)
             {
+                _generation += 1;
                 _ids = new HashSet<string>(ids, StringComparer.Ordinal);
                 _cap = cap;
                 _manual = manual;
@@ -414,6 +547,13 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
                 _matched = 0;
                 _matches.Clear();
                 _lockCalls.Clear();
+                _lockCallsReturned.Clear();
+                _secondLockCallAt = null;
+                _heldAt = null;
+                _releasedAt = null;
+                _releaseReason = null;
+                _lockCallsStartedAtRelease = 0;
+                _lockCallsFinishedAtRelease = 0;
                 _released = NewRelease();
             }
         }
@@ -422,36 +562,55 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
         {
             lock (_sync)
             {
+                _generation += 1;
                 _ids = null;
-                _released.TrySetResult();
+                Complete("disarmed");
             }
         }
 
         /// <summary>Lets a manually held command go on, and disarms.</summary>
-        public void Release() => Disarm();
+        public void Release()
+        {
+            lock (_sync)
+                Complete("manual");
+            Disarm();
+        }
 
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
             Task wait;
             TimeSpan cap;
+            int generation;
             lock (_sync)
             {
                 if (_ids is null || !IsMatch(command, _ids))
                     return result;
+                var now = DateTime.UtcNow;
                 _matched += 1;
                 _held += 1;
-                _matches.Add(new GateMatch(DateTime.UtcNow.ToString("HH:mm:ss.fff"), command.CommandText, Describe(command)));
+                _heldAt ??= now;
+                _matches.Add(new GateMatch(now.ToString("HH:mm:ss.fff"), command.CommandText, Describe(command)));
                 wait = _released.Task;
                 cap = _cap;
+                generation = _generation;
                 if (!_manual && _held >= 2)
                 {
                     _ids = null;
-                    _released.TrySetResult();
+                    Complete("pair");
                 }
             }
 
-            await Task.WhenAny(wait, Task.Delay(cap, CancellationToken.None));
+            var first = await Task.WhenAny(wait, Task.Delay(cap, CancellationToken.None));
+            if (first != wait)
+            {
+                lock (_sync)
+                {
+                    if (_generation == generation)
+                        Complete("cap");
+                }
+            }
+
             Disarm();
             return result;
         }
@@ -461,14 +620,47 @@ public sealed class UserRoleConcurrencyTests : IClassFixture<UserRoleConcurrency
         {
             lock (_sync)
             {
-                if (_ids is not null
-                    && command.CommandText.Contains("sp_getapplock", StringComparison.Ordinal)
-                    && command.CommandText.Contains("digitalhub:admins", StringComparison.Ordinal))
-                    _lockCalls.Add(DateTime.UtcNow.ToString("HH:mm:ss.fff"));
+                if (_ids is not null && IsUsersLockCall(command))
+                {
+                    var now = DateTime.UtcNow;
+                    _lockCalls.Add(now.ToString("HH:mm:ss.fff"));
+                    if (_lockCalls.Count == 2)
+                        _secondLockCallAt = now;
+                }
             }
 
             return ValueTask.FromResult(result);
         }
+
+        public override ValueTask<int> NonQueryExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            lock (_sync)
+            {
+                if (_ids is not null && IsUsersLockCall(command))
+                    _lockCallsReturned.Add(DateTime.UtcNow.ToString("HH:mm:ss.fff"));
+            }
+
+            return ValueTask.FromResult(result);
+        }
+
+        /// <summary>
+        /// Completes the current arm, under _sync. Only the call that completes it records
+        /// why and when, and the lock-call counts at that moment; every later call is a no-op.
+        /// </summary>
+        private void Complete(string reason)
+        {
+            if (!_released.TrySetResult())
+                return;
+            _releaseReason = reason;
+            _releasedAt = DateTime.UtcNow;
+            _lockCallsStartedAtRelease = _lockCalls.Count;
+            _lockCallsFinishedAtRelease = _lockCallsReturned.Count;
+        }
+
+        private static bool IsUsersLockCall(DbCommand command) =>
+            command.CommandText.Contains("sp_getapplock", StringComparison.Ordinal)
+            && command.CommandText.Contains("digitalhub:admins", StringComparison.Ordinal);
 
         private static bool IsMatch(DbCommand command, HashSet<string> ids) =>
             command.CommandText.Contains("[AspNetUserRoles]", StringComparison.Ordinal)
