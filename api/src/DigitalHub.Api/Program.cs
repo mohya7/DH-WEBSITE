@@ -34,7 +34,7 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
     .ReadFrom.Services(services)
     .Enrich.FromLogContext()
     .Destructure.With<SensitiveDestructuringPolicy>()
-    .WriteTo.Console(outputTemplate: "[{Timestamp:O} {Level:u3}] {CorrelationId} {Message:lj}{NewLine}{Exception}"));
+    .WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate));
 
 var connectionString = builder.Configuration.GetConnectionString("Content");
 if (string.IsNullOrWhiteSpace(connectionString))
@@ -264,7 +264,7 @@ app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseExceptionHandler();
 app.UseSerilogRequestLogging(options =>
 {
-    options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms";
+    options.MessageTemplate = LogFormat.RequestTemplate;
 });
 app.UseMiddleware<ExceptionShieldMiddleware>();
 app.UseMiddleware<RequestBodyLimitMiddleware>();

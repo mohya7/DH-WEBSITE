@@ -23,7 +23,7 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
     .ReadFrom.Services(services)
     .Enrich.FromLogContext()
     .Destructure.With<SensitiveDestructuringPolicy>()
-    .WriteTo.Console(outputTemplate: "[{Timestamp:O} {Level:u3}] {CorrelationId} {Message:lj}{NewLine}{Exception}"));
+    .WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate));
 
 // Fail closed (P-5). Its own key, so the public site's connection string is
 // never confused with the admin's. ISO-3 points it at dh_public_forms.
@@ -134,7 +134,7 @@ app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseExceptionHandler();
 app.UseSerilogRequestLogging(options =>
 {
-    options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms";
+    options.MessageTemplate = LogFormat.RequestTemplate;
 });
 app.UseMiddleware<ExceptionShieldMiddleware>();
 // Deny by default: 404 for everything but POST on the two form routes.

@@ -20,6 +20,7 @@ public sealed partial class InfrastructureParityTests
         "UnhandledExceptionHandler.cs",
         "RateLimitLog.cs",
         "SensitiveDestructuringPolicy.cs",
+        "LogFormat.cs",
     };
 
     [Theory]
