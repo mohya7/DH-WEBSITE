@@ -4,7 +4,7 @@ Architect, step 1. Change branch `change/log-forging-f4`, worktree
 `D:\work\DigitalHub\dh-platform-claude-log-forging`, cut from `origin/rebuild/dotnet-platform`
 at `266b1240023f536958cdfeca6c3e4e51aa37b022` (ISO-3, #79). **Round 2**, revised after
 `plan-review.md` Round 1 (`Verdict: CHANGES NEEDED`, two Majors and eight Minors). Every
-point is answered in section 12.
+point is answered in section 12. **Round 4** (section 3.5, 4.1.1, 5.7, revision rows 4) answers `test-report.md` Round 1 (F1 to F3) after `implementation.md` section 9 sent the change back to the architect at `4d7c652`.
 
 Read first: `docs/changes/README.md`, `AGENTS.md`, `ENGINEERING_STANDARDS.md`,
 `docs/PROJECT_PROFILE.md`, `docs/quality/refinement-plan-2026-10-28.md`,
@@ -284,6 +284,130 @@ is made identically in both files.
 | (g) One shared library for both APIs | ISO-2 rejected it ("a second ISO-1-sized move"); it is follow-up F-1, `iso-shared-hosting`. This change follows ISO-2's copy-plus-parity pattern |
 | (h) Also escape the backslash, so a literal `\r\n` text in a path cannot look like an escaped CR LF | It would change how every path with a backslash (`%5C`) logs today. The defect is line splitting, and a literal backslash cannot split a line. The ambiguity is recorded as a residual (risk R5) |
 
+### 3.5 Round 4: the bytes the console writes (test-report F1), exception text (F2), templates and names (F3)
+
+This section was added after the tester's Round 1 (`test-report.md`, `Verdict: CHANGES NEEDED`)
+and the developer's `implementation.md` section 9 (`BACK TO ARCHITECT`, head `4d7c652`). The
+developer's commits `4c5a0f6` to `4d7c652` stay on the branch. The work below adds commits
+on top of them (4.2).
+
+#### 3.5.1 What F1 shows, and why the 3.1 design misses it
+
+`LogValueEscaper` works on UTF-16 characters. Serilog's console sink then writes the line to
+`Console.Out`, which encodes it with the process's console code page. On code page 437,
+which is the tester's machine and the default OEM code page of an en-US Windows Server, the
+encoder maps printable symbols to control bytes. The tester showed this with `cat -A`:
+
+- U+25D9 becomes 0x0A (LF);
+- U+266A becomes 0x0D (CR);
+- U+2190 becomes 0x1B (ESC);
+- U+2022 becomes 0x07 (BEL), U+25D8 becomes 0x08 (BS), and U+2302 becomes 0x7F (DEL).
+
+So `GET /api/v1/x%e2%97%99FORGED-LF-25D9` still forges a line in both APIs, and the ESC
+variant runs a live ANSI sequence. Under code page 65001 the same request stays on one line
+and Arabic is intact. Section 3.1 stops at the rendered string, and T1 assertion 3 checks
+that string, not the bytes. So the gap is in the design, not in the code the developer wrote.
+
+#### 3.5.2 The remedy: the operator log is always written as UTF-8 bytes (the developer's option B)
+
+A new sink, `ConsoleLogSink : ILogEventSink`, replaces `WriteTo.Console(...)` in both
+`Program.cs` files. Its parts:
+
+- **Rendering.** It renders each event with
+  `new MessageTemplateTextFormatter(LogFormat.ConsoleTemplate)`, the template the console
+  uses today, so the text of each line is unchanged.
+- **Encoding.** It encodes the line as **UTF-8 without a byte-order mark**, whatever the
+  console's code page.
+- **Writing.** It writes the bytes to a `Stream`, which is `Console.OpenStandardOutput()` in
+  the product. It writes under a lock, one event at a time, and flushes after each event.
+- **The factory.** `Program.cs` calls
+  `.WriteTo.Sink(ConsoleLogSink.ForConsole(Console.OpenStandardOutput(), Console.OutputEncoding))`.
+  `ForConsole` is the one place that decides which encoding the operator log uses, given the
+  console's own. At the refactor commit (4.2, commit 6) it uses the console's encoding, which
+  is exactly what `Console.Out` does today. At the fix commit (commit 8) it uses UTF-8 and
+  ignores the console's encoding. The parameter stays, so the byte test can prove the
+  console's code page no longer matters. The summary says so.
+- **Line-break-preserving pass (F2).** Before encoding, the sink escapes every unsafe
+  character in the rendered line except CR and LF. It uses a new
+  `LogValueEscaper.EscapeKeepingLineBreaks(string)` with the same unsafe set and escape text
+  as `Escape`. Property values are already escaped by the enricher, so they hold no raw CR
+  or LF and nothing is escaped twice. The CR and LF that remain come from `{NewLine}` and from
+  the `{Exception}` slot's stack trace. These are kept, so the stack trace stays readable.
+
+Why UTF-8 closes F1 for every code page:
+
+- In UTF-8, every non-ASCII character becomes bytes from 0x80 to 0xF4. No such byte is in
+  0x00 to 0x1F or equals 0x7F.
+- Every ASCII control character, and every C1 control (U+0080 to U+009F), is already
+  escaped to ASCII text: by the enricher for property values, and by the sink's pass for
+  everything else.
+- So the only control bytes the sink can write are the CR LF (or LF) of `{NewLine}` and the
+  line breaks of the stack trace. T6 proves this for each code page (5.7).
+
+Arabic stays readable. A path such as `/ar/مرحبا` is written as its UTF-8 bytes. A UTF-8
+viewer, the IIS log opened in any current editor, or `type` after `chcp 65001` shows it as
+Arabic. Today, on code page 437, it is written as `?????`, so this change *restores* it.
+
+#### 3.5.3 Options rejected for F1
+
+| Option (from `implementation.md` section 9) | Why rejected |
+|---|---|
+| A. Set `Console.OutputEncoding` to UTF-8 at start-up | Process-wide. With a real console attached, it changes that console's code page (`SetConsoleOutputCP`), which outlives the process in the operator's window. In tests it would change the shared `testhost` console for every other test. It cannot be byte-tested without a child process. B gets the same bytes scoped to the log sink |
+| C. Also escape the code-page "graphic" symbols (U+263A to U+266B, U+2190 to U+2195, U+25xx, U+2302) | The list depends on the code page. Code pages 720, 850, 864 and others map other symbols, so the list is never complete. It would also change normal values |
+| D. Escape every non-ASCII character | Arabic paths become unreadable in the log. 3.1 rejects that |
+| B plus A | A adds nothing once B writes bytes itself |
+
+#### 3.5.4 What B changes besides the bytes, and why that is acceptable
+
+- **No colour on an interactive console.** Serilog's console sink applies its default
+  `SystemConsoleTheme.Literate` only when output is not redirected
+  (`applyThemeToRedirectedOutput` defaults to false, per `Serilog.Sinks.Console` 6.1.1's XML
+  docs). Under IIS and in CI, output is redirected, so nothing changes there. On a
+  developer's interactive console the lines lose their colours. That is not product
+  behaviour: no response, header or log text changes. I record it as R15, for the reviewer
+  and gate 1 to confirm.
+- **An interactive console on code page 437 shows mojibake for non-ASCII**, instead of `?`.
+  These are bytes 0x80 and up, which code page 437 shows as graphic characters, never as
+  controls. Arabic was already unreadable there.
+- **No dependency change.** `Serilog.Sinks.Console` stays a transitive dependency of
+  `Serilog.AspNetCore` and is no longer called. `MessageTemplateTextFormatter` is in
+  `Serilog` 4.3.0. The byte tests use `CodePagesEncodingProvider.Instance`, which is in-box
+  (`System.Text.Encoding.CodePages.dll` ships in `Microsoft.NETCore.App` 10.0.12, checked in
+  `C:/Program Files/dotnet/shared/Microsoft.NETCore.App/10.0.12/`).
+- **IIS.** Under the ASP.NET Core Module the process's stdout is a pipe, and the sink writes
+  UTF-8 bytes into it. What reaches the operator is then the module's stdout log file, or
+  whatever Phase D configures. **No owner decision is needed for this change.** After it,
+  the process never writes a control byte except line breaks, whatever the code page or
+  host. How Phase D stores and reads the log (the module's stdout file, or a file sink in
+  configuration, which goes through the same enricher), and that viewers read it as UTF-8,
+  is a hand-off for the Phase D deploy plan. It goes in the PR's Open items (R16).
+
+#### 3.5.5 F2: Kestrel's exception text
+
+The tester showed raw ESC, VT, FF, BS and DEL from the `Host` header in
+`BadHttpRequestException` text, at Kestrel's Debug level. Kestrel refuses a raw CR or LF in a
+header earlier ("Invalid request header"). **In scope:** the sink's line-break-preserving pass
+(3.5.2) escapes those characters wherever they appear in the line, the `{Exception}` slot
+included. What is left is a CR or LF *inside* an exception message, which the sink cannot
+tell apart from a stack-trace line break. R4 is corrected to say exactly that (section 10).
+
+#### 3.5.6 F3: non-constant templates and attacker text as a property name
+
+- **Property names: in scope.** The enricher also escapes property **names**. A top-level
+  property whose name holds an unsafe character is removed and added again under the
+  escaped name (`RemovePropertyIfPresent`, then `AddOrUpdateProperty`). The same is done for
+  the names inside a `StructureValue`. Dictionary keys are already escaped. This covers the
+  tester's harness row 12, a scope key taken from the request.
+- **Template text: a residual, with a partial guard.** The sink's pass (3.5.2) escapes every
+  unsafe character in the rendered line except CR and LF. So a non-constant template today
+  could still forge a line only through a raw CR or LF, and could no longer run an ANSI
+  sequence. Enforcing constant templates (CA2254 as an error) is an analyzer gate, and
+  analyzer gates are rollout step 4b (`ENGINEERING_STANDARDS.md` section 10, ".NET analyzers
+  and warnings counted, with a baseline"). B-8 allows one gate per pull request, and this
+  change is a fix, not a gate. So CA2254 is handed to step 4b, named in the PR's Open items,
+  and recorded as R17. All 15 log calls in `api/src` use constant templates today (the
+  tester's grep).
+
 ## 4. Scope
 
 ### 4.1 Files to create or change
@@ -305,6 +429,22 @@ lockfiles.
 | `api/tests/DigitalHub.Api.Tests/LogForgingTests.cs` | **New.** T1, T2, T3, T5 against the admin API (commit 3) |
 | `docs/changes/log-forging-f4/*.md` | The pipeline records |
 
+#### 4.1.1 Round 4 files (3.5), all under `api/`
+
+| File | Change |
+|---|---|
+| `api/src/DigitalHub.Api/Infrastructure/ConsoleLogSink.cs` | **New.** The sink and `ForConsole`, as 3.5.2. The summary names test-report F1 and F2 |
+| `api/src/DigitalHub.PublicApi/Infrastructure/ConsoleLogSink.cs` | **New.** The same text, its own namespace |
+| `api/src/DigitalHub.Api/Infrastructure/LogValueEscaper.cs`, `api/src/DigitalHub.PublicApi/Infrastructure/LogValueEscaper.cs` | Add `EscapeKeepingLineBreaks`, and escape property names (3.5.6). The same edit in both |
+| `api/src/DigitalHub.Api/Program.cs`, `api/src/DigitalHub.PublicApi/Program.cs` | The `.WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate)` line becomes `.WriteTo.Sink(ConsoleLogSink.ForConsole(Console.OpenStandardOutput(), Console.OutputEncoding))`. No other line |
+| `api/tests/DigitalHub.PublicApi.Tests/InfrastructureParityTests.cs` | One `MustNotDrift` row, `"ConsoleLogSink.cs"`; "eight" becomes "nine" in the summary |
+| `api/tests/DigitalHub.PublicApi.Tests/ConsoleLogSinkTests.cs`, `api/tests/DigitalHub.Api.Tests/ConsoleLogSinkTests.cs` | **New.** T6 (5.7), against each API's own copy |
+| `api/tests/DigitalHub.PublicApi.Tests/PublicLogForgingTests.cs`, `api/tests/DigitalHub.Api.Tests/LogForgingTests.cs` | Add T7 (5.7) |
+| `api/tests/DigitalHub.PublicApi.Tests/LogValueEscaperTests.cs` | Add the T4 cases of 5.7 |
+
+Still nothing in `website/`, `studio/`, `.github/`, `packages/`, migrations, lockfiles or
+package references. No `ci.yml` change. ISO-5's area (4.3) is untouched.
+
 ### 4.2 Commits, in order
 
 1. `log-forging-f4: Plan the log-forging fix` (the plan records).
@@ -320,6 +460,27 @@ lockfiles.
 
 Each commit has a B-4 body saying why and the attribution trailer. Only commit 4 changes
 behaviour.
+
+
+**Round 4 commits.** Commits 1 to 5 are on the branch (`4c5a0f6`, `51a6eb8`, `2b6d59e`,
+`26ac209`, `1b7377a`), and so is the rework record `4d7c652`. None is rewritten. The new
+commits come after them:
+
+6. `log-forging-f4: Write the console log through ConsoleLogSink`. This adds both
+   `ConsoleLogSink.cs` files with `ForConsole` using the **console's** encoding, plus the
+   `Program.cs` line in both and the parity row. It changes no bytes: the sink writes what
+   `Console.Out` writes today, except the interactive colour (R15). All suites stay green.
+   Its body says why it is separate (B-6).
+7. `log-forging-f4: Add the console-bytes tests (red)`. This adds both
+   `ConsoleLogSinkTests.cs` files (T6) and T7 in both log-forging files. They compile
+   against commit 6 and fail as 5.7 says.
+8. `log-forging-f4: Write the console log as UTF-8 and escape names`. In both copies,
+   `ForConsole` uses UTF-8, the sink's line-break-preserving pass is added, and
+   `LogValueEscaper` gets `EscapeKeepingLineBreaks` and the property-name escaping. This
+   commit also adds the T4 cases.
+9. `log-forging-f4: Record rework round 1` (the `implementation.md` update).
+
+Only commit 8 changes behaviour.
 
 ### 4.3 Kept apart from ISO-5
 
@@ -608,8 +769,8 @@ NOT RUN with the reason; T1 `encoded-path` and the `method` row cover the escape
 ### 5.5 CI, on the pull-request head
 
 - `api` job: "Build (Release)" (13 warnings, 0 errors). "Integration tests (Release)":
-  `api-tests.trx` `total="605" failed="0"`. "Public API integration tests (Release)":
-  `public-api-tests.trx` `total="131" failed="0"`. Both name lists, minus the new names,
+  `api-tests.trx` `total="617" failed="0"`. "Public API integration tests (Release)":
+  `public-api-tests.trx` `total="148" failed="0"` (after round 4, 5.7). Both name lists, minus the new names,
   match the hashes in 2.5 (or those of the then-current base run, quoted, if the base moves).
 - Security workflow: gitleaks, Semgrep `0 new`, npm and dotnet audits green. No dependency
   changes.
@@ -634,6 +795,111 @@ This is a G1-style security fix to the API, not a gate and not Wave 0, so the G1
 | S-3, B-6: red test first | Commit 3 before commit 4, with C4 and C5 quoted |
 | G3-style "regression test committed and shown failing before the fix" | The same, C4 and C5 |
 
+### 5.7 Round 4 tests (3.5): written red at commit 7, green at commit 8
+
+The rules of 5.1 still apply:
+- printable row labels;
+- inputs built from code points (`(char)0x25D9` and the like) or C# escapes, never typed
+  raw;
+- expected escape text written with doubled backslashes;
+- the test files' own `IsUnsafe` predicate;
+- a wait before any absence check.
+
+**T6, `ConsoleLogSinkTests.cs`, in each API's suite, against that API's own copy.** Each test
+builds a standalone Serilog logger,
+`new LoggerConfiguration().Enrich.With<LogValueEscaper>().WriteTo.Sink(ConsoleLogSink.ForConsole(stream, consoleEncoding)).CreateLogger()`.
+The `stream` is a `MemoryStream`, so the assertions read **the bytes the sink writes**, the
+point the tester said the 5.1 tests could not reach. No process-wide state is touched:
+neither `Console.SetOut` nor `Console.OutputEncoding`. Code-page encodings come from
+`CodePagesEncodingProvider.Instance.GetEncoding(cp)` without registering the provider, and
+code page 65001 is `new UTF8Encoding(false)`.
+
+1. **`Console_bytes_hold_no_control_byte_on_any_code_page`** (theory, 7 rows: code pages
+   437, 720, 850, 864, 1252, 1256, 65001).
+   - **The set S.** The test computes S, every BMP character, surrogates excepted, for which
+     `IsUnsafe` is false but encoding it alone in that code page gives a byte from 0x00 to
+     0x1F, or 0x7F.
+   - **Precondition, row 437 only.** S holds U+25D9, U+266A and U+2190, so the test's
+     encoder reproduces F1. If it does not (for example, if the managed encoder on CI
+     lacks Windows' best-fit mappings), the developer stops and the change returns to step
+     1. The test is not weakened.
+   - **The event.** It logs `LogFormat.RequestTemplate` with method `GET` and path
+     `/api/v1/x` + every character of S + `FORGED`. For a code page where S is empty, it uses
+     the three F1 symbols instead.
+   - **Assertions.** The bytes end with the encoded `Environment.NewLine`. No other byte is
+     in 0x00 to 0x1F or is 0x7F. The failure message gives the code page, the size of S, and
+     the first bad byte with its offset.
+   - **At commit 7:** every row whose S is not empty fails. Row 437 must be one of them.
+     The developer quotes the size of S for each row. Rows whose S is empty (expected to be
+     1252, 1256 and 65001) pass at commit 7 as guards.
+2. **`Arabic_in_the_path_is_written_as_readable_UTF8`** (fact). Console encoding 437. The
+   path is `/ar/` plus U+0645 U+0631 U+062D U+0628 U+0627. It asserts that
+   `new UTF8Encoding(false, true).GetString(bytes)` decodes without error and contains that
+   Arabic text. **At commit 7** it fails, because code page 437 writes `?`.
+3. **`Exception_text_keeps_its_line_breaks_and_escapes_other_controls`** (fact), for F2. The
+   console encoding is UTF-8, so this test is about the pass, not the encoding. It throws
+   and catches `new InvalidOperationException("a" + (char)0x1B + "b" + (char)0x0B + "c")`,
+   so the exception has a stack trace, and logs it with `logger.Error(exception, "Failed")`.
+   It asserts:
+   - no byte 0x1B or 0x0B;
+   - the decoded text contains `a\u001Bb\u000Bc` (escape text);
+   - at least two line breaks remain, the line that ends the message and a stack-frame line
+     starting `   at `.
+   **At commit 7** it fails on the raw 0x1B.
+4. **`Each_event_is_one_line_with_no_byte_order_mark`** (fact). Two events give exactly two
+   line breaks, and the stream does not start with EF BB BF. A guard: it passes at commits 7
+   and 8, which shows the refactor (commit 6) writes no preamble.
+5. **`Concurrent_events_do_not_interleave`** (fact). Eight threads write 200 events each.
+   The decoded text has exactly 1600 lines, and each starts with `[`. A guard on the sink's
+   lock: it passes at commits 7 and 8.
+
+T6 is 11 test cases per suite.
+
+**T7 `A_scope_key_from_the_request_is_escaped`** (fact), in `PublicLogForgingTests.cs` and
+`LogForgingTests.cs` (F3).
+- **Setup.** Within
+  `logger.BeginScope(new Dictionary<string, object> { ["k" + "\r\n" + "FAKE-<m8>"] = "v" })`,
+  where the key is built with C# escapes, it calls
+  `logger.LogWarning("Scoped {Marker}", "<m8>")`.
+- **Wait and select.** It waits for that event.
+- **Assertions.** No property **name** of the event holds a character for which `IsUnsafe`
+  is true. A property named `k\\r\\nFAKE-<m8>` in C#, that is the escape text, holds `"v"`.
+- **At commit 7** it fails, because the name holds a raw CR LF.
+
+**T4 additions** (`LogValueEscaperTests.cs`, public suite, commit 8):
+- `Escape_keeping_line_breaks_escapes_all_but_CR_and_LF` (theory, 3 rows):
+  - `000D 000A`: unchanged;
+  - `001B`: `\u001B`;
+  - `2028`: `\u2028`.
+- `Enrich_escapes_property_names` (fact): a top-level name, and a name inside a
+  `StructureValue`, each holding CR LF, come out as escape text. A clean name is unchanged.
+
+This adds 4 cases.
+
+**Counts after commit 8.**
+- Per API: T6 adds 11 and T7 adds 1.
+- Public: 131 + 12 + 4 + 1 (the `ConsoleLogSink.cs` parity row) = **148**.
+- Admin: 605 + 12 = **617**.
+- After commit 6 only: public 132 (the parity row), admin 605.
+
+#### 5.7.1 Round 4 commands (cwd `api/`, after L0 to L2 of 5.3)
+
+| Id | When | Command | Expect |
+|---|---|---|---|
+| C16 | commit 6 | C1, then the full public and admin suites (C9 and C10 commands) | exit 0, `total="132"` and `total="605"`, `failed="0"`. The refactor changes no test outcome |
+| C17 | commit 6 | `git diff HEAD~1 -- api/src/*/Program.cs` | Only the console line changes, to `.WriteTo.Sink(ConsoleLogSink.ForConsole(Console.OpenStandardOutput(), Console.OutputEncoding))`, the same in both files |
+| C18 | commit 6 | C14a repeated, with the absolute `--contentRoot` the tester used (`test-report.md` section 4) | The FAKE-LINE line has the same text as in the tester's C14a. This shows the refactor writes the same line |
+| C19 | commit 7 (red) | `dotnet test tests/DigitalHub.PublicApi.Tests/DigitalHub.PublicApi.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~ConsoleLogSinkTests\|FullyQualifiedName~PublicLogForgingTests"` | exit 1. Failing: T6.1 for each code page with a non-empty S (437 among them), T6.2, T6.3 and T7. Passing: T6.4, T6.5, T6.1 rows with an empty S, and the 9 existing log-forging tests. Quote every failure's first assertion line, and the size of S for each code page |
+| C20 | commit 7 (red) | The same for the admin suite, `--filter "FullyQualifiedName~ConsoleLogSinkTests\|FullyQualifiedName~LogForgingTests"` | exit 1, the same split as C19 |
+| C21 | commit 8 | C19's and C20's commands | exit 0, `Passed: 21` each (11 T6, 10 log-forging) |
+| C22 | commit 8 | C9 and C10, and C11 with `-e 'ConsoleLogSink'` added to the `grep -v` | `total="148"` and `total="617"`, `failed="0"`. The name hashes are unchanged from 2.5 (596 and 102 lines) |
+| C23 | commit 8 | The tester's F1 steps, byte-level, on both APIs (public on 4291 as C14a; admin on 4292 as the tester ran it in `test-report.md` section 4: `--environment Production`, throwaway `Auth:*` values never printed, `ConnectionStrings:Content` pointed at `tcp:127.0.0.1,4299` with no listener). Each API is started from `cmd //c "chcp 437 >nul && dotnet ... > <scratch>/console.txt 2>&1"`. Send `%e2%97%99`, `%e2%99%aa%e2%97%99`, `%e2%86%90[2J%e2%86%90[H` and an Arabic path `/ar/%d9%85%d8%b1%d8%ad%d8%a8%d8%a7`, then run `cat -A`, `grep -ac '^FORGED'` and `grep -ac $'\x1b'` on the file | One line per request. `grep -ac '^FORGED'` is `0`. ESC lines `0`. The Arabic path's line holds the UTF-8 bytes `d9 85 d8 b1 ...` (`od -An -tx1`). Stop only the processes you started. NOT RUN, with the reason, if Application Control blocks the binary; T6 covers it |
+| C24 | commit 8 | The tester's F2 probe: the public API restarted with `--Serilog:MinimumLevel:Override:Microsoft.AspNetCore.Server.Kestrel=Debug`, and a raw request with `Host: a` + ESC + `b...` | `400`. `grep -ac $'\x1b'` on the console file is `0`. The exception text shows `\u001B`, and stack-trace lines stay separate lines |
+| C25 | commit 8 | Condition 2's raw-character check (bidi, C0/DEL, C1 classes, `test-report.md` section 3) on `git diff aca11b0...HEAD` and on each new commit | `0` for each class |
+
+`DigitalHubContent_Studio` sessions are counted before C18 and after C24, as in C14. The count
+must not change. `DigitalHubContent_Test` is used only by the `dotnet test` runs, after L0.
+
 ## 6. Security impact
 
 - **Routes and policies:** none change. No middleware is added to the request pipeline. The
@@ -646,7 +912,9 @@ This is a G1-style security fix to the API, not a gate and not Wave 0, so the G1
 - **Logs:** this is the change. Control characters in logged values become visible
   escapes, in every sink. Nothing new is logged: no header, query string or body (T2 pins
   it), and the redaction policy is unchanged. Closes F4 (CWE-117) and also ANSI escape
-  injection into a terminal reading the console (CWE-150), because ESC is escaped.
+  injection into a terminal reading the console (CWE-150), because ESC is escaped. Round 4:
+  the console bytes are UTF-8 whatever the code page, and exception text and property names
+  are escaped too (3.5), so no kept symbol becomes a control byte (test-report F1).
 - **Secrets:** none read, printed or added.
 - **Dependencies:** none. `Serilog.Core.ILogEventEnricher`, `Serilog.Events.*` and
   `Serilog.Formatting.Display.MessageTemplateTextFormatter` are in `Serilog` 4.3.0, which
@@ -670,6 +938,12 @@ met by escaping, the stricter of the two. The response behaviour does not change
 behaviour decision under P-7 is needed. The A-13 cell in `ENGINEERING_STANDARDS.md` is a
 proposal for a later change (4.4), not a decision asked for here.
 
+Round 4: still none. The F1 remedy needs no new dependency and does not change response
+behaviour. How Phase D stores and reads the operator log under IIS is a hand-off to the
+Phase D deploy plan (R16), not a question for this change: the process writes safe bytes
+whatever the host. The loss of colour on an interactive console (R15) is not product
+behaviour. Gate 1 may still put it to the owner.
+
 ## 10. Risks
 
 | Id | Risk | How the plan catches it |
@@ -677,11 +951,17 @@ proposal for a later change (4.4), not a decision asked for here.
 | R1 | The fix escapes something a current test expects raw, for example a log assertion on a value with a newline | C9 and C10 run both suites in full. C11 shows every base test still runs. For a clean value, `Escape` returns the same instance (T4), so normal lines are byte-identical |
 | R2 | MEL scope properties are attached after the escaper runs, so a raw scope value stays raw in a structured sink. The hosting scope's `RequestPath` is percent-encoded (2.2), so it is a later raw scope that would matter | T3 logs through `ILoggerFactory` with a forged raw scope and asserts the scope property is escaped. T5 does the same for a framework event. If either fails at commit 4, the developer stops and the change returns to step 1. The registration is not quietly changed |
 | R3 | The test client does not send `%0d%0a` as a decoded CR LF, so `encoded-path` would pass before the fix | T1 assertion 4 requires the escaped `\r\n` text after the fix, which only appears if the server decoded it. The `decoded-path` row does not depend on the client. C4 and C5 must show all three T1 rows red |
-| R4 | An exception message with attacker text splits a line through `{Exception}`, which is not escaped (4.4) | **Residual, recorded.** Two paths log an exception with its message today, both only when `ExceptionShieldMiddleware` rethrows (line 76) because the response had already started: Serilog's request logger, and Kestrel's "unhandled exception" event, both at Error. Once a response has started, these processes are only writing a body: `ProblemResults`, `ApplyPage`, or an MVC JSON result built from stored data. The exceptions that can arise there are I/O and connection failures and serializer failures. Their messages are framework text and type or member names, not request values. Exceptions raised while reading the request (model binding, `BadHttpRequestException`, the SQL errors the shield's summary names) arise before the response starts, and the shield logs those by type name only. So no request value is known to reach `{Exception}` today, but this is reasoning, not a test. A later change that streams responses or logs exception objects must answer it. Escaping the exception text would break stack-trace lines and is not done (alternative to revisit then) |
 | R5 | A path that contains the literal text `\r\n` looks the same in the log as an escaped CR LF | Accepted: it cannot split a line, which is the defect. Recorded as alternative (h) |
 | R11 | A value of a type that Serilog keeps as an object and that renders control characters is not escaped: a future `Destructure.AsScalar<T>()` type, or another built-in scalar the plan has missed | `char` and `Uri` are handled and tested (T3, T4). The other built-in scalars cannot render a control character (3.1). No `AsScalar` is configured. `grep -rn "AsScalar\|Destructure\." api/src` finds only `.Destructure.With<SensitiveDestructuringPolicy>()` in the two `Program.cs` files (admin 36, public 25), and that policy returns `StructureValue`s, which the escaper recurses into. Recorded as a residual for any change that adds one |
 | R12 | Other format characters (category Cf) outside the bidirectional list, for example U+200B (zero-width space), make two log lines look alike | Accepted. They cannot split or reorder a line. ZWJ and ZWNJ are needed in Arabic and Persian text (alternative (j)). Recorded next to R5 |
 | R13 | On a JSON sink added later, the escaped text shows doubled backslashes (`\\r\\n`) | Accepted trade-off (3.1). The original bytes can be recovered by reading the escapes back |
+| R4 | Attacker text in an exception splits a line through `{Exception}` | **Corrected in round 4 (test-report F2).** Exceptions are logged with their text in two places: Serilog's request logger and Kestrel's "unhandled exception" event, both at Error, when `ExceptionShieldMiddleware` rethrows (line 76). Kestrel's own `BadHttpRequestException` at Debug also carries the raw `Host` header. The sink now escapes every unsafe character in the rendered line except CR and LF (3.5.5), so ESC, VT, FF, BS, DEL, C1, separators and bidirectional characters cannot reach the console from exception text. T6.3 and C24 prove it. **Residual:** a raw CR or LF inside an exception message is kept, because the sink cannot tell it from a stack-trace line break. Kestrel refuses a raw CR or LF in a header ("Invalid request header", `test-report.md` F2), and the reasoning in round 2 still holds for messages raised after the response has started. Gate 2 lists this residual in the PR body |
+| R14 | A viewer that decodes the UTF-8 log as ISO-8859-1 and acts on 8-bit C1 controls (an old terminal in 8-bit mode) could read UTF-8 continuation bytes 0x80 to 0x9F, for example 0x9B (CSI), as controls | Residual. Current terminals, editors and the Windows console decode UTF-8 or a code page in which those bytes are graphic characters. Named in the PR's Open items with R16 |
+| R15 | No colour on a developer's interactive console (3.5.4) | Accepted. It is not product behaviour: redirected output (IIS, CI) never had colour, and no log text changes. Gate 1 may ask for the owner's view. The plan does not claim the owner's words |
+| R16 | How Phase D stores the operator log (the ASP.NET Core Module's stdout file, or a configured file sink), and whether people read it as UTF-8 | Not a defect of this change: the process writes UTF-8 with no control byte except line breaks, whatever the host (T6, C23). A hand-off to the Phase D deploy plan, in the PR's Open items. No owner decision is needed now |
+| R17 | A future non-constant template (interpolation, `string.Format`) forges a line with a raw CR or LF | Residual. The sink's pass blocks every other control (3.5.6). Enforcing CA2254 is an analyzer gate for rollout step 4b, named in the PR's Open items. All 15 log calls use constant templates today |
+| R18 | The managed code-page encoder used by T6 does not reproduce Windows' mapping of U+25D9 to 0x0A, so the test cannot see F1 | T6.1's precondition on row 437 stops the developer, and the change returns to step 1, rather than passing a weak test. C23 checks the real console on Windows in any case |
+| R19 | The new sink loses or reorders lines (no lock, no flush) | It writes under a lock and flushes after each event. T6.4 and T6.5 guard it, and C18 compares the line text with today's |
 | R6 | Control characters in theory data reach the `.trx` test names and break the XML logger | Rows use printable labels and hex code points. C9 and C10 produce valid `.trx` files, read by `grep -o '<Counters ...'` |
 | R7 | The two copies drift later | T-D1 gains the `LogFormat.cs` and `LogValueEscaper.cs` rows. C12 shows the new row can fail. The `Program.cs` line is group C, the same in both, and is checked by C13's diff and the plan reviewer |
 | R8 | The request-log event lands after the response, so a test reads too early (the aborted-request and rate-limit races) | Every T1, T2, T3 and T5 assertion first waits for that request's own event, chosen by correlation id, by unique path (T2 `correlation-id`) or by marker (T3, T5). A timeout fails the test, so an absence check can never pass because the event was missing (5.1) |
@@ -708,6 +988,11 @@ proposal for a later change (4.4), not a decision asked for here.
 | Every base test still passes under its old name (596 admin, 102 public) | Base run 45004337026 | Planned | |
 | No file in ISO-5's area changes, and no `ci.yml` change | Caller's request | Planned | |
 | CI on the pull-request head is green, and again on the base after the merge | `AGENTS.md`; B-3 | Planned | |
+| On a code page 437 (or any OEM or ANSI) console, no request forges a line or writes a control byte: the console bytes are checked, not the rendered text | test-report F1 (Major) | Planned | |
+| Arabic in a logged path is written as readable UTF-8 | Coordinator's rework request (22 November 2026); test-report F1 control run | Planned | |
+| Exception text reaches the console with its stack-trace line breaks, and no other raw control | test-report F2 | Planned | |
+| Attacker text used as a property name (a scope key) is escaped | test-report F3 | Planned | |
+| Non-constant templates: residual R17, CA2254 handed to step 4b in the PR's Open items | test-report F3 | Planned | |
 
 ## 12. Revision log
 
@@ -726,5 +1011,9 @@ proposal for a later change (4.4), not a decision asked for here.
 | 2 | Finding 10, the manual probe's database and shell | C14a and C14b: the public API only, on port 4291. Its connection string, given on the command line, names `DigitalHubContent_Studio` with Windows authentication, so no secret is used. It opens no connection, which is shown by a session count before and after. `-o /dev/null` for Git Bash. `DigitalHubContent_Test` is not used for manual work |
 | 2 | Counts after the changes | Per API, the log-forging tests are 9 (T1 3, T2 4, T3 1, T5 1). T4 is 18. Public total 131 (102 + 9 + 18 + 2), admin 605 (596 + 9). C4 to C10 and 5.5 are updated |
 | 3 | Round 2 findings B (condition), A and C (folded in) | **B:** the raw U+2028, U+2029, U+202E, U+2066, U+2069, U+061C, U+200E and U+200F characters that the round 2 text carried in T3 and in T4 rows 10 to 13 are replaced by their six-character escape text. T3 and T4 now say that inputs are built from C# escapes or from hex code points (`(char)Convert.ToInt32(hex, 16)`), and that expected values are the literal escape text, written in C# with a doubled backslash. A byte-level search of `plan.md` finds none of those characters: `LC_ALL=C.UTF-8 grep -cP '[\x{061C}\x{200E}\x{200F}\x{2028}\x{2029}\x{202A}-\x{202E}\x{2066}-\x{2069}]' plan.md` printed `0`, exit 1 (no match). The same class printed `1` on a positive control that pipes a U+202E built with `printf` into it. An `od -An -tx1` scan for those characters' UTF-8 byte sequences found `0`. A search for raw C0 and C1 controls other than tab, LF and CR printed `0`, exit 1. The developer repeats the class search on `git diff 266b124...HEAD` and quotes it in `implementation.md`, as the review asks. **A:** T5 now builds and disposes its own factory, never the one T1 to T3 use. It also sends T1's `method` probe, so it is red at commit 3 whatever hosting does with `Path`. The green-at-commit-3 contingency is removed from 5.1 and C4, and the captured `Path` is still quoted. **C:** T3 asserts on the property values (`ScalarValue.Value`, and the element of the `SequenceValue`), not on rendered text. `Letter` is a two-character string, backslash and `n`. Nothing else changed |
+| 4 | test-report Round 1 F1 (Major): code page 437 turns kept symbols into control bytes | New 3.5.1 to 3.5.4. I chose the developer's option B: `ConsoleLogSink` writes each line as UTF-8 bytes without a byte-order mark, through `ForConsole`, so the console's code page no longer matters and Arabic stays readable. A, C and D are rejected with reasons (3.5.3). The byte-level red test is T6 (5.7), on a `MemoryStream`, per code page. It has a precondition that the encoder reproduces F1, and Arabic, exception, preamble and concurrency cases. IIS: no owner decision is needed, because the bytes are safe whatever the host. How Phase D stores and reads the log is hand-off R16. Colour loss on interactive consoles is R15. Commits 6 to 9 come after the developer's commits, which stay (4.2) |
+| 4 | test-report F2 (Minor): raw `Host` characters in `{Exception}` | In scope: the sink escapes every unsafe character in the rendered line except CR and LF (3.5.5), using `LogValueEscaper.EscapeKeepingLineBreaks`. R4 is rewritten. The residual is a raw CR or LF inside an exception message. T6.3 and C24 cover it |
+| 4 | test-report F3 (Minor): constant templates; attacker text as a scope key | Names in scope: the enricher escapes property names (3.5.6, T7, T4). Template enforcement is a residual (R17), with CA2254 handed to rollout step 4b, because an analyzer gate is its own pull request (B-8). The sink's pass already blocks every non-line-break control from a non-constant template |
+| 4 | Files and counts | 4.1.1 lists the round 4 files, all under `api/`. No `ci.yml`, website, Studio, package or migration change, and ISO-5's area is untouched. Totals after commit 8: public 148, admin 617. Commands C16 to C25 (5.7.1). Raw characters are written as `U+XXXX` or built with placeholders, and C25 checks the diff |
 
-Status: Plan review round 2 APPROVED; finding B applied before commit 1; ready for gate 1. No owner decision is open.
+Status: Revised after test report round 1 (back to architect); ready for plan review, round 3. No owner decision is open.

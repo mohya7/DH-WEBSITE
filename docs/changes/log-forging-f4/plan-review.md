@@ -282,4 +282,178 @@ the new text and the code, and looked for anything new the revision introduced.
 No Blocker or Major remains. Findings A to C are Minors. B is a condition to meet at commit 1
 and in the tests, not a reason to return the plan.
 
+Round 2 verdict (superseded by Round 3): APPROVED.
+
+## Round 3
+
+I reviewed the revised `plan.md`: 1019 lines, with new sections 3.5, 4.1.1, 4.2 commits 6 to
+9, 5.7, 5.7.1, risks R14 to R19, and revision rows 3 and 4. I read it against
+`test-report.md` Round 1 (untracked; F1 Major, F2 and F3 Minor) and `implementation.md`
+section 9 (options A to D). The branch head is `4d7c652`.
+
+### What I ran for this round
+
+- **The encoder behind T6's precondition.** I wrote a file-based C# check in my scratchpad
+  and ran it in Release with `dotnet run -c Release`. It uses
+  `CodePagesEncodingProvider.Instance.GetEncoding(cp)` without registering the provider, as
+  T6 does, and the same unsafe set as the plan. For each code page it counts S: the BMP
+  characters, surrogates excepted, that the plan keeps but that encode to a byte from 0x00 to
+  0x1F, or 0x7F. Results:
+  - 437: S has 35 characters. U+25D9 gives 0A, U+266A gives 0D and U+2190 gives 1B, so
+    **the precondition holds**. S also includes U+2022 (07), U+00A7 (15), U+00B6 (14) and
+    U+20DD (09, a tab).
+  - 850: 32 characters, among them U+2190 (1B).
+  - 864: 32 characters.
+  - 720, 1252 and 1256: 0 characters each.
+
+  So the managed encoder reproduces F1 on Windows. The tables are managed data, so I expect
+  the same on the Linux CI runner, but I did not run it there.
+- **Raw characters in the records.** I searched `plan.md` and `plan-review.md` for
+  bidirectional and separator characters (`LC_ALL=C.UTF-8 grep -cP`), for C0 controls and DEL
+  other than tab and LF (`LC_ALL=C grep -caP`), for C1 controls, and for CR. Every count was
+  `0` in both files. Positive controls (a U+202E and an ESC piped in) each gave `1`. A byte
+  census (`[\x80-\xFF]`) of `plan.md` finds non-ASCII on only three lines: line 347, Arabic in
+  the example path `/ar/...`; line 694, T4 row 2's accented Latin, CJK and Arabic; and
+  line 1010, the ellipsis in a hash. **Nothing raw is left in the plan.**
+- **The in-box claim.** `C:/Program Files/dotnet/shared/Microsoft.NETCore.App/10.0.12/` holds
+  `System.Text.Encoding.CodePages.dll`, so T6 needs no new package.
+
+### The questions asked
+
+**Does the sink close F1 on every host?** Yes, as far as the process's own bytes go.
+- **Linux CI runner.** Stdout is a pipe, which receives raw bytes.
+- **Redirected stdout.** A file, a pipe, or the ASP.NET Core Module's stdout file also
+  receives raw bytes.
+- **Windows interactive console on code page 437.** `OpenStandardOutput` writes bytes with
+  `WriteFile`. The console decodes them with code page 437, where bytes 0x80 to 0xFF are all
+  graphic characters. The console's VT parser reads decoded characters, so a UTF-8
+  continuation byte such as 0x9B shows as a graphic character, not as a C1 control.
+- **Every byte UTF-8 can produce.** Non-ASCII becomes 0x80 to 0xF4, and every ASCII and C1
+  control is already escaped text. That leaves CR and LF as the only control bytes.
+- **What it does not close.** How a viewer later decodes the file: a reader that treats the
+  file as 8-bit Latin-1 with C1 controls live. That is R14, a fair residual. How Phase D
+  stores and reads the log is R16, a fair hand-off, because the process's output is safe
+  whatever the host. The IIS path is reasoned, not measured, and the plan says so.
+- **R18.** Its precondition holds on this machine (see above), and C23 checks the real
+  console in any case.
+
+**Do T6 and T7 prove the defect, and does T6's precondition hold?** Yes.
+- **T6.1.** At commit 7, `ForConsole` passes the code-page encoding through, so rows 437,
+  850 and 864 write control bytes and fail. Row 437 must be among the failures.
+- **T6.2.** It fails on code page 437's `?`.
+- **T6.3.** It fails on the raw 0x1B from exception text, because exceptions are not
+  properties, so the enricher never sees them.
+- **T7.** It fails on a raw CR LF in a scope key.
+- **T6.4 and T6.5.** These are guards, and are labelled as such.
+- **Compiling at commit 7.** None of these tests references `EscapeKeepingLineBreaks`,
+  which arrives at commit 8, so commit 7 compiles.
+- **The precondition.** Stopping the work rather than weakening the test is the right way
+  to handle R18, and the precondition holds today. One small error: the plan expects S to be
+  empty for 1252, 1256 and 65001, but **720 is empty too** (see finding D).
+
+**Is the whole-line pass safe for stack traces?** Yes. .NET stack frames are spaces plus
+`at`, file paths with backslashes (which are kept), and CR LF or LF line breaks. None of
+these is escaped. Property values are already ASCII escape text, so nothing is escaped twice.
+One gap could be closed cheaply (finding A).
+
+**Is losing colour an owner decision?** No.
+- The colours exist only on an interactive developer console. Redirected output, which is
+  IIS and CI, never had a theme (`applyThemeToRedirectedOutput` defaults to false).
+- No response, header or log text changes, so P-7 does not apply.
+- The settled design in `CLAUDE.md` covers the website and the Studio, not console colours.
+- The theme's colours were themselves ESC sequences. Removing them is consistent with "no
+  ESC byte on the console".
+- R15 correctly does not claim the owner's words. Gate 1 may still ask the owner, but
+  nothing has to be BLOCKED.
+
+**Do the parity rows cover `ConsoleLogSink`?** The file, yes.
+- A ninth `MustNotDrift` row is added. T-D1's normaliser needs exactly one `namespace` line,
+  which a copied file has.
+- The `LogValueEscaper.cs` edits are covered by its existing row.
+- T6 runs in each suite against that API's own copy.
+- The registration, no. The `.WriteTo.Sink(ConsoleLogSink.ForConsole(...))` line in each
+  `Program.cs` is group C and is checked only by C17's diff. That is finding B.
+
+### Findings, most severe first
+
+**A. Minor. 3.5.2 and R4: the pass keeps a lone CR, which no stack trace needs.**
+- What is wrong. `EscapeKeepingLineBreaks` keeps every CR and every LF. .NET writes
+  `Environment.NewLine`, so a real break is CR LF on Windows and LF on Linux. A lone CR is
+  never a real break. On a terminal it moves to column 1 and lets the rest of the text
+  overwrite the timestamp and the correlation id: a visual forgery that R4 leaves open.
+- What would satisfy me: escape a CR unless an LF follows it, with one more T4 row
+  (`000D` alone gives `\r`; `000D 000A` is unchanged). Or record the lone CR explicitly in R4.
+
+**B. Minor. 4.1.1 and R7: nothing automated holds the sink registration in either `Program.cs`.**
+- What is wrong. For the enricher, T1, T3 and T5 run each API's real pipeline, so a missing
+  `.Enrich.With` line fails a test. For the sink, T6 tests the class on its own, and no
+  integration test sees the console. If one `Program.cs` went back to `.WriteTo.Console(...)`,
+  every suite would stay green.
+- What would satisfy me: a small text test in each suite, in the style of T-D1. It asserts
+  that the API's `Program.cs` contains `ConsoleLogSink.ForConsole(` and no `WriteTo.Console(`.
+  Or record the gap as a named residual next to R7.
+
+**C. Minor. 3.5.2: who owns the stdout stream is not stated.**
+- What is wrong. The sink keeps `Console.OpenStandardOutput()`. If it implements
+  `IDisposable`, Serilog disposes it when each logger shuts down, which happens once per test
+  factory in the suites. The plan should say that the sink never closes the process's stdout.
+- A related point: the product encoder should be the non-throwing `new UTF8Encoding(false)`,
+  so a lone surrogate becomes U+FFFD instead of an exception. Serilog would swallow such an
+  exception and lose the line.
+- What would satisfy me: one sentence in 3.5.2 on each point.
+
+**D. Minor. 5.7 T6.1 and C19: the expected empty-S rows.**
+- What is wrong. "Expected to be 1252, 1256 and 65001" leaves out 720, which I measured as
+  empty. The test is driven by its data, so the outcome is correct either way. Only the
+  wording of the expectation is wrong.
+- What would satisfy me: the developer quotes the measured size of S per row (C19 already
+  asks for it) and treats 720 passing at commit 7 as expected.
+
+**E. Minor. 4.4 and 6: two passages are now out of date.**
+- What is wrong. 4.4 still says the `{Exception}` slot "is not escaped", but 3.5.5 now
+  escapes every unsafe character in it except line breaks. Section 6's "Dependencies"
+  paragraph does not mention `CodePagesEncodingProvider`. It is in-box, as I checked, but the
+  paragraph should name it.
+- What would satisfy me: align 4.4 with 3.5.5 and R4, and add one clause to section 6.
+
+### Checked and found sound in this revision
+
+- **Option B over A, C and D.** The reasons in 3.5.3 are real. A is process-wide and
+  changes the operator's console code page. C can never be complete, as my count shows: 437,
+  850 and 864 each map a different set of symbols. D makes Arabic unreadable. B is scoped to
+  the sink and can be tested on a `MemoryStream`.
+- **Commit order.** Commits 1 to 5 and `4d7c652` are not rewritten. Commit 6 is a refactor
+  that changes no bytes, and C18 compares the line text with today's. Commit 7 is red, and
+  commit 8 alone changes behaviour (B-6).
+- **Counts.**
+  - T6: 7 rows + 4 facts = 11.
+  - T7: 1.
+  - T4 additions: 3 + 1 = 4.
+  - Public: 131 + 11 + 1 + 4 + 1 = 148.
+  - Admin: 605 + 12 = 617.
+  - After commit 6: public 132, admin 605.
+  - C21: 21 passed in each suite.
+  - 5.5 matches all of these.
+- **F2 in scope, F3 split.**
+  - The pass covers Kestrel's `Host` text, which is ESC, VT, FF, BS and DEL. Raw CR and LF
+    are refused by Kestrel in headers ("Invalid request header").
+  - Escaping property names, top-level and inside structures, closes the tester's harness
+    row 12. An escaped name always contains a backslash escape, so an attacker cannot make it
+    collide with a real property name.
+  - Handing CA2254 to rollout step 4b follows B-8 (one gate per pull request). R17 is honest
+    that the pass still blocks every control except CR and LF.
+- **Process hygiene.**
+  - Manual runs C18 and C23 use ports 4291 and 4292, in the Claude Code range.
+  - The admin run makes no database contact.
+  - `DigitalHubContent_Studio` sessions are counted before and after.
+  - C25 repeats condition 2's raw-character check on the diff.
+- **No gate weakened.** No package, workflow, `ci.yml`, website, Studio or migration
+  change, and ISO-5's area is untouched. The base name hashes are kept (C22), with
+  `ConsoleLogSink` added to the exclusions.
+- **Owner decisions.** None is needed. R15 and R16 are correctly not presented as owner
+  decisions. If gate 1 puts colour to the owner, that is gate 1's call.
+
+No Blocker or Major. Findings A to E are Minors that the developer or gate 1 can take up
+without returning the plan.
+
 Verdict: APPROVED
