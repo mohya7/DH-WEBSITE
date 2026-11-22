@@ -394,4 +394,305 @@ non-constant template, or a recorded residual. Actual: neither.
 | No file in ISO-5's area changes, no `ci.yml` change | Verified | Section 2 scope grep, exit 1 |
 | CI green on the pull-request head | NOT RUN | No push (condition 11) |
 
-Verdict: CHANGES NEEDED
+Round 1 result (a note, superseded by Round 2): CHANGES NEEDED, for F1 (Major), F2 and F3
+(Minor). The SHAs above are from before the rebase; `implementation.md` 10.1 maps them to the
+new ones.
+
+## Round 2
+
+**Commit tested:** `33453bcc921ccfce44827cbaa6900f9e6633cb9c` (head). Merge base `3b31f96bfca89ddbc3cdcecec5be94e56a8bf9db`
+(`git merge-base HEAD 3b31f96`). Round 4 red commit `ebcd5da`, fix `b67f0c7`, test
+correction `df1e0cc`, record `33453bc`. I used a detached checkout,
+`D:\work\DigitalHub\dh-platform-claude-log-forging-test`, and removed it at the end
+(`git worktree remove`, exit 0). I edited no source, test, lockfile or workflow, and made no
+commit and no push. Release only. Ports 4291 and 4292, every process mine and stopped. No
+database was written. No secret was printed: the admin run's throwaway `Auth__*` values were
+generated in the shell, passed as environment variables, and never echoed.
+
+### L0
+
+Before every `dotnet test` I ran `bash l0.sh && dotnet test ...`, using the developer's
+`l0.sh` from the session scratchpad. It stops on any `testhost.exe`, `vstest.console.exe`,
+`dotnet.exe` running `vstest.console.dll`, or other session on `DigitalHubContent_Test`. I ran
+it again after each run. Before the first suite it was not clear:
+`L0 14:05:27: testhost=1 vstest=0 vstest-dll=1 sessions=10`, `L0 NOT CLEAR: stopping`. I
+waited with `wait-l0.sh` (3 clear checks, 60 s apart, at most 30 minutes) until
+`L0 14:11:03: ... L0 clear 3 times in a row`. One admin run was later stopped by L0 before it
+started (`L0 14:17:21: testhost=1 vstest=0 vstest-dll=1 sessions=1`), and I re-ran it after
+another `wait-l0.sh`. Every run quoted below had `testhost=0 vstest=0 vstest-dll=0 sessions=0`
+before and after it.
+
+### 1. Red at `ebcd5da`
+
+`dotnet build DigitalHub.slnx -c Release --no-incremental`: exit 0, `13 Warning(s)`, `0 Error(s)`.
+
+C19, `dotnet test tests/DigitalHub.PublicApi.Tests/DigitalHub.PublicApi.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~ConsoleLogSinkTests|FullyQualifiedName~PublicLogForgingTests"`
+(L0 14:11:17 and 14:11:29): exit 1, `Failed!  - Failed:     7, Passed:    15, Skipped:     0, Total:    22`.
+
+```
+A_lone_carriage_return_in_exception_text_is_escaped           A CR not followed by LF at offset 84 of 300
+Console_bytes_..._on_any_code_page(codePage: 864)              code page 864, S has 32 characters: control byte 0x15 at offset 59 of 126
+Console_bytes_..._on_any_code_page(codePage: 437)              code page 437, S has 35 characters: control byte 0x0F at offset 59 of 129
+Console_bytes_..._on_any_code_page(codePage: 850)              code page 850, S has 32 characters: control byte 0x07 at offset 59 of 126
+Arabic_in_the_path_is_written_as_readable_UTF8                 The Arabic path is not in the UTF-8 text: 5B323032362D...
+Exception_text_keeps_its_line_breaks_and_escapes_other_controls Raw control byte 0x1B at offset 84
+PublicLogForgingTests.A_scope_key_from_the_request_is_escaped   Raw unsafe characters in property names: k<U+000D><U+000A>FAKE-bf254458
+```
+
+C20, the admin suite with `--filter "FullyQualifiedName~ConsoleLogSinkTests|FullyQualifiedName~LogForgingTests"`
+(L0 14:11:32 and 14:11:47): exit 1, `Failed: 7, Passed: 15, Total: 22`. The same seven fail
+with the same first lines: 437 at 0x0F/59, 850 at 0x07/59, 864 at 0x15/59, Arabic, `Raw control byte 0x1B at offset 84`,
+`A CR not followed by LF at offset 84 of 288`, and `k<U+000D><U+000A>FAKE-057eaf91`.
+
+Row 437 fails in both suites, so T6 reproduces F1 with the managed encoder. This matches
+`implementation.md` 10.5.
+
+**`df1e0cc` is test-only, and the red still holds.** `git show --stat df1e0cc`: 2 files,
+`LogForgingTests.cs` and `PublicLogForgingTests.cs`, `2 insertions(+), 2 deletions(-)`. The
+only change, in both files, is
+`-        var escapedName = "k\r\nFAKE-" + marker;` to `+        var escapedName = "k\\r\\nFAKE-" + marker;`.
+That makes the expected name the escape text plan 5.7 specifies, which is stricter than the
+old line, not looser. In T7 the line comes after the first assertion
+(`Assert.True(unsafeNames.Count == 0, "Raw unsafe characters in property names: ...")`), and
+that first assertion is the one that failed at `ebcd5da` above. So the red result does not
+depend on the corrected line.
+
+### 2. Green at the head
+
+| Id | Command (cwd `api/`) | Exit | Result |
+|---|---|---|---|
+| C1 | `dotnet build DigitalHub.slnx -c Release --no-incremental` | 0 | `13 Warning(s)`, `0 Error(s)`; `grep "warning " \| grep -vc ContentImport` = `0` |
+| C21 public | C19's command | 0 | `Passed!  - Failed:     0, Passed:    22, Skipped:     0, Total:    22` |
+| C21 admin | C20's command | 0 | `Passed!  - Failed:     0, Passed:    22, Skipped:     0, Total:    22` |
+| parity + T4 | `... PublicApi.Tests.csproj ... --filter "FullyQualifiedName~InfrastructureParityTests\|FullyQualifiedName~LogValueEscaperTests"` | 0 | `Passed:    36, Total:    36` |
+| C22 public | `... PublicApi.Tests.csproj -c Release --no-build --logger "trx;LogFileName=public-api-tests.trx"` | 0 | `<Counters total="153" executed="153" passed="153" failed="0"` |
+| C22 admin | `... Api.Tests.csproj -c Release --no-build --logger "trx;LogFileName=api-tests-2.trx"` | 0 | `Passed:   624, ... Total:   624, Duration: 3 m 10 s`; `<Counters total="624" executed="624" passed="624" failed="0"` |
+
+**A failed admin run, reported: my set-up error.** My first admin run (L0 14:13:41) exited 1
+with `Failed: 2, Passed: 622, Total: 624`. The failures were
+`ApiAcceptedContentTests.Content_the_api_accepted_passes_the_website_checks` and
+`...The_website_check_fails_on_a_bad_file`, each with `Run npm ci in website/ first.` I had not
+run L1 (`npm ci` in `website/`) in the new checkout. After `npm ci` (exit 0), the re-run in the
+table passed 624 of 624. That run is the evidence. `UserRoleConcurrencyTests` passed in both of
+my admin runs, so the flake the developer reports did not show here.
+
+**Name hashes** (C11's pipeline with `-e 'ConsoleLogSink'` added to the `grep -v`):
+
+```
+api-tests-2.trx       602  6853f89bd88542c84cc98b2828be5d4de04b919707411eeab9197d80d2505236
+public-api-tests.trx  102  6eb8f6741f4ca12d88fbe0dbc84408b27b0d05da92357e2ccb5bb37c81738740
+```
+
+Both equal the base CI run `45009404663` (admin 602, public 102), as quoted in
+`implementation.md` 10.1.
+
+**Scope.** `git diff --stat 3b31f96...HEAD`: `19 files changed, 5311 insertions(+), 5 deletions(-)`.
+`git diff --name-only 3b31f96...HEAD | grep -vE "^api/(src|tests)/|^docs/changes/log-forging-f4/"`
+printed nothing, exit 1. The public `Program.cs` hunks are `@@ -22,8 +22,9 @@` (the enricher
+and sink lines) and `@@ -134,7 +135,7 @@` (the request template). `KnownProxies` is untouched.
+The two `ConsoleLogSink.cs` copies are equal after the namespace line. Every one of the 12
+commits has a `log-forging-f4:` subject and one `Co-Authored-By` trailer.
+
+**R2-5.** `ForConsole` is line 41 in both copies:
+`public static ConsoleLogSink ForConsole(Stream stream, Encoding consoleEncoding) => new(stream, new UTF8Encoding(false));`.
+`grep -c IDisposable` gives `0` in both, so the sink never disposes stdout. My live test in
+section 5 confirms it.
+
+### 3. Raw-character check (R2-2), every commit
+
+Classes: bidi/separators (`LC_ALL=C.UTF-8 grep -cP`), C0/DEL without tab, LF and CR
+(`LC_ALL=C grep -caP`), C1 (`LC_ALL=C.UTF-8 grep -cP`), and the code-page symbols
+`'\xe2\x97\x99|\xe2\x99\xaa|\xe2\x86\x90'` (`LC_ALL=C grep -caP`). Each cell reads
+bidi/C0/C1/symbols.
+
+| Scope | Counts |
+|---|---|
+| `git diff 3b31f96...HEAD` | 0/0/0/0 |
+| each of the 12 commits `46e757e` ... `33453bc`: its patch (`git show`) and every file it touches, at that commit | 0/0/0/0 for all |
+| each of the 19 changed files at the head | 0/0/0/0 for all |
+
+Positive controls, each `1`, exit 0: `printf 'a\xe2\x80\xaeb\n'` (bidi), `'a\x1bb\n'` (C0),
+`'a\xc2\x85b\n'` (C1), `'a\xe2\x97\x99b\n'` (symbols). Non-ASCII byte census at the head: new
+source and test files `0`, except `LogValueEscaperTests.cs` (1 line, row 2's letters, as in
+Round 1). The records hold only letters and the ellipsis.
+
+### 4. F1, F2, F3 re-tested on both APIs
+
+All console files were checked byte by byte with `scan.py` (scratchpad), because Git Bash's
+`grep` drops the CR of a CR LF and cannot count line ends. As a positive control, I ran
+`scan.py` on Round 1's console file `pub-console.txt`: `lines not ending CR LF 2`,
+`CR not followed by LF 2`, `raw C0/DEL bytes 35`, `ESC bytes 4`, 3 forged lines
+(`FORGED-LF-25D9 responded 404 ...`), and `valid UTF-8: NO`. So the scanner finds F1 when it is
+there.
+
+**F1 under `chcp 437`, both APIs.** I started each API with
+`cmd //c "chcp 437 >nul && chcp && dotnet <Release dll> ..."`. Both printed
+`Active code page: 437`. Public: as Round 1 C14a, with an absolute content root, on 4291.
+Admin: on 4292, `--environment Production`, with `ConnectionStrings:Content` pointed at
+`tcp:127.0.0.1,4299` (no listener) and `Connect Timeout=2`. I sent Round 1's F1 requests
+(`/api/v1/x%e2%97%99FORGED-LF-25D9`, `/api/v1/x%e2%99%aa%e2%97%99FORGED-CRLF`,
+`/api/v1/x%e2%86%90[2J%e2%86%90[HFORGED-ESC-2190`, `/media/x%e2%97%99FORGED-MEDIA`,
+`/ar/%d9%85...`), Round 1's whole `probe.py` set, and the full code-point `sweep.py` (160
+requests). Statuses: public 404, admin 401, Kestrel's 400 and 414 as in Round 1.
+
+```
+(public) HTTP GET /api/v1/xM-bM-^WM-^YFORGED-LF-25D9 responded 404 in 0.3460 ms$
+(public) HTTP GET /api/v1/xM-bM-^FM-^P[2JM-bM-^FM-^P[HFORGED-ESC-2190 responded 404 in 0.1444 ms$
+(public) HTTP GET /ar/M-YM-^EM-XM-1M-XM--M-XM-(M-XM-' responded 404 in 0.1303 ms$
+(admin)  HTTP GET /api/v1/xM-bM-^WM-^YFORGED-LF-25D9 responded 401 in 4.4492 ms$
+(admin)  HTTP GET /media/xM-bM-^WM-^YFORGED-MEDIA responded 401 in 0.3034 ms$
+```
+
+| `scan.py` | public (1019 lines) | admin (1021 lines) |
+|---|---|---|
+| lines not ending CR LF | 0 | 0 |
+| CR not followed by LF | 0 | 0 |
+| raw C0/DEL bytes, ESC bytes | 0, 0 | 0, 0 |
+| lines starting other than a timestamp | 0 | 0 |
+| valid UTF-8, BOM | yes, no | yes, no |
+| C1, bidi or separator characters | 0 | 0 |
+
+`grep -ac '^FORGED'` gave `0` in both. F1 is fixed in both APIs: no forged line and no ESC byte.
+
+**F2, Host-header controls into `{Exception}`, both APIs.** I restarted both under `chcp 437`
+with `--Serilog:MinimumLevel:Override:Microsoft.AspNetCore.Server.Kestrel=Debug` and
+`...Hosting=Information`. I sent raw requests with these `Host` values: ESC, VT, FF, BS, DEL,
+NEL (UTF-8), U+2028, U+202E, U+25D9 and U+2190. All got `HTTP/1.1 400 Bad Request` on both
+APIs, and C14b's `GE\x1BT` method got `400`. The `{Exception}` lines in both files:
+
+```
+Microsoft.AspNetCore.Server.Kestrel.Core.BadHttpRequestException: Invalid Host header: 'a\u001BbMKhostesc'
+... 'a\u000BMKhostvt'   ... 'a\u000CMKhostff'   ... 'a\u0008MKhostbs'   ... 'a\u007FMKhostdel'
+... 'a\u0085MKhostnel'  ... 'a\u2028MKhostls'   ... 'a\u202EMKhostrlo'
+```
+
+`scan.py` on both files (7084 and 7105 lines, stack traces included): raw C0/DEL `0`, ESC `0`,
+CR not followed by LF `0`, every line a timestamp or stack line, valid UTF-8. F2 is fixed.
+
+**F3, scope key.** T7 is green in both suites (C21). A harness of my own
+(`harness2/h2.cs`, a `dotnet run` file-based app holding verbatim copies of the public
+`LogFormat`, `LogValueEscaper` and `ConsoleLogSink` namespace blocks) logged with a scope key of
+`/api/v1/x` + CR LF + `FORGED-A` + ESC `[2J` + U+2028 + U+202E. The event's property names were
+`N, SourceContext, /api/v1/x\r\nFORGED-A\u001B[2J\u2028\u202E`, all escape text. The template
+part of F3 is residual R17, accepted at gate 1 (plan-approval Round 2 line 462). The same
+harness shows R17 as recorded: an interpolated or concatenated template, or one built with
+`string.Format`, still breaks the line at its CR LF or LF (`Path /api/v1/x<CR><LF>FORGED-A...`).
+Its ESC, U+2028 and U+202E are escaped by the sink's pass (`FORGED-A\u001B[2J\u2028\u202E`). R4
+also behaves as recorded: an exception message's LF is kept (`bad<LF>FORGED-C`), and its lone CR
+and ESC are escaped (`\rOVER\u001B[31m`).
+
+### 5. R2-4 guard, and the sink under stress
+
+**R2-4 can fail.** I did not edit the checkout. I built a scratch root in my scratchpad
+(`fakeroot/`) with an empty `api/DigitalHub.slnx`, an unchanged copy of the admin `Program.cs`,
+and a copy of the public `Program.cs` with only its sink line reverted
+(`diff --strip-trailing-cr` shows one line, 27:
+`.WriteTo.Sink(ConsoleLogSink.ForConsole(...)));` to
+`.WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate));`). I also copied the public
+test project's Release output into `fakeroot/api/tests/bin/`, so `RepositoryRoot()` finds the
+scratch root. Then `bash l0.sh && dotnet test DigitalHub.PublicApi.Tests.dll --filter "FullyQualifiedName~Program_registers_LogValueEscaper_and_ConsoleLogSink"`
+(L0 14:25:14 and 14:25:18): exit 1, `Failed: 1, Passed: 1, Total: 2`:
+
+```
+Failed ...InfrastructureParityTests.Program_registers_LogValueEscaper_and_ConsoleLogSink(api: "public")
+  DigitalHub.PublicApi/Program.cs does not write through ConsoleLogSink.ForConsole(
+```
+
+At the head the same theory passes (in the 36 above). The guard reads only `Program.cs`. See
+finding R2-F1.
+
+**Concurrency and long lines, live.** `conc.py` (scratchpad) sent 32 threads x 40 requests
+to each API under `chcp 437`. Each path was about 7.8 KB of `%e2%97%99%0d%0a%1b` mixed with
+text, tagged at both ends. Results, the same for each API:
+`sent 1280 ..., errors 0`, `intact request lines 1280 other lines 0`, `max line bytes 6762`.
+`scan.py`: 0 for every control count, valid UTF-8. No line was interleaved, cut or reordered.
+
+**Very long and odd values** (harness2, through the sink). A 5,000,000-character value with
+one LF gives `5000053 bytes, 160 ms, LF count 1` (the event's own newline only). A lone
+surrogate gives `S a<U+FFFD>b` with no throw. 16 tasks x 500 events of 3 KB each give
+`lines 8000, all start with [: True, raw ESC 0`.
+
+**Stdout not available** (`stdout_closed.py`, public API started as a child of the script
+with stdout on a pipe):
+- **Reader closes the pipe:** 50 probe requests afterwards gave `HTTP/1.1 404 Not Found` x 50,
+  max 24.9 ms, and `process alive: True`. The sink's write failure does not crash the process or
+  affect requests.
+- **Pipe never read:** 200 requests with 7.2 KB paths gave 404 x 198 and `ERR TimeoutError` x 2
+  (3 s client timeout), with latency up to 3015 ms, and `process alive: True`. Once the pipe
+  buffer fills, `Emit` blocks under its lock, request-log writes wait, and thread-pool threads
+  stall. Serilog's own console sink also writes synchronously under a lock, so I take this to be
+  the same behaviour as before the change (I did not run the base). Under IIS the module reads
+  stdout. This is an observation, not a finding.
+
+### 6. Security
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| npm audit | `npm audit --audit-level=high` in `website/`, `studio/` | 0, 0 | below the gate |
+| npm audit gate | `RUNNER_TEMP=<scratch> bash ../.github/security/run-npm-audit.sh website` / `studio` | 0, 0 | `website: 0 finding(s) at the gate's level; 0 known, 0 new.` / `studio: ... 0 new.` |
+| dotnet audit gate | `RUNNER_TEMP=<scratch> bash ../.github/security/run-dotnet-audit.sh` (cwd `api/`) | 0 | `dotnet: 0 finding(s) at the gate's level; 0 known, 0 new.` |
+| Semgrep | `RUNNER_TEMP=<scratch> bash .github/security/run-semgrep.sh` | 0 | `semgrep: 1 finding(s) at the gate's level; 1 known, 0 new.`; no result in any `Log*` or `Console*` file |
+| gitleaks | not installed | NOT RUN | `Security` jobs `gitleaks-pr` and `gitleaks-history` |
+| Routes, roles, hosts, fields, body size, error shape; login changes | | N/A | No route, policy or response change; statuses as in Round 1 |
+| Secrets in output | | | none printed; the throwaway `Auth__*` values were never echoed |
+
+`DigitalHubContent_Studio` sessions, read-only: `0` before the first API start and `0` after the
+last stop.
+
+### 7. NOT RUN
+
+- `website/` and `studio/` builds, browser suites, end-to-end: no file there changes, and
+  end-to-end needs a database reset that this run must not make. CI's `website`,
+  `website-browser` and `studio` jobs cover them.
+- CI: nothing is pushed (R2-13). The `api` job covers C22 on Linux, including T6 (R18).
+- IIS stdout log: no IIS here; residual R16, a Phase D hand-off.
+
+### Findings
+
+**R2-F1 (Minor): a Console sink added through configuration brings F1 back, and nothing guards
+against it.** `ReadFrom.Configuration` stays in both `Program.cs` files, and
+`Serilog.Sinks.Console` is still available through `Serilog.AspNetCore`. So an operator can add
+Serilog's own console sink at deploy time with no code change, the case plan 2.3 raises for
+file sinks. The R2-4 guard reads only `Program.cs` text, and no residual in plan section 10
+covers this.
+
+Steps: start the public API under `chcp 437` as in section 4, adding
+`--Serilog:WriteTo:0:Name=Console --Serilog:WriteTo:1:Name=File --Serilog:WriteTo:1:Args:path=<scratch>\r2-filesink.txt`
+(the same as two `Serilog:WriteTo` entries in `appsettings.json`). Then send
+`curl -g --path-as-is "http://127.0.0.1:4291/api/v1/x%e2%97%99FORGED-CFG%e2%86%90[2J"` (404).
+
+Expected: one line, no control byte, in every console output.
+Actual (`cat -A` of the console file): the configured console sink writes a forged line and a
+live ESC, next to the `ConsoleLogSink` line, which is safe:
+
+```
+[14:25:36 INF] HTTP GET /api/v1/x$
+FORGED-CFG^[[2J responded 404 in 0.4659 ms$
+[2026-11-22T14:25:36.4383546+02:00 INF] 1c4990dc2e0d4477b3f021365d8e22a2 HTTP GET /api/v1/xM-bM-^WM-^YFORGED-CFGM-bM-^FM-^P[2J responded 404 in 0.4659 ms$
+```
+
+`scan.py` on that console file gives `raw C0/DEL bytes 1`, `ESC bytes 1`, and a line not ending
+CR LF. The configured File sink is safe: UTF-8, no control byte, one line. This is Minor because
+it needs a deploy-time configuration change, which no `appsettings*.json` makes today. A guard
+or a recorded residual (with a deploy note for Phase D, R16) would close it. The remedy is for
+the developer and architect to choose.
+
+No other finding. The flaky `UserRoleConcurrencyTests` did not fail in my runs, and I record
+nothing new about it.
+
+### Coverage table rows verified (Round 2)
+
+| Item | Status | Evidence (this section) |
+|---|---|---|
+| Kept symbols never become control bytes in the console log, in both APIs | Verified, with R2-F1 for a configured Console sink | 1 (T6.1 red 437/850/864), 2 (C21 green), 4 (`chcp 437` live, `scan.py` 0 everywhere) |
+| Arabic in the console log is readable UTF-8 | Verified | 1 (red), 2 (green), 4 (`/ar/` bytes `d9 85 ...` on both APIs) |
+| Exception text: raw controls escaped, line breaks kept, lone CR escaped | Verified | 1, 2, 4 (Kestrel Host ESC/VT/FF/BS/DEL/NEL/U+2028/U+202E escaped in `{Exception}`), harness row 6 |
+| A scope key from the request is escaped | Verified | 1 (T7 red on its first assertion), 2 (green), 4 (harness) |
+| The sink writes no BOM and does not interleave events | Verified | 2 (T6.4, T6.5), 4 (BOM no), 5 (1280 concurrent 7.8 KB lines intact; 8000 in the harness) |
+| The registration is held by a test that can fail | Verified (Program.cs only; R2-F1) | 5 (fails on the scratch root, passes at the head) |
+| `df1e0cc` changes tests only; red evidence holds | Verified | 1 |
+| Every base test still runs under its old name, on the new base | Verified | 2 (hashes equal run `45009404663`) |
+| Stdout is never closed by the sink; a closed stdout does not stop the API | Verified | 2 (R2-5), 5 |
+| CI on the pull-request head | NOT RUN | No push (R2-13) |
+
+Verdict: APPROVED
