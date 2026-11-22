@@ -60,6 +60,23 @@ public sealed partial class InfrastructureParityTests
         Assert.Throws<InvalidOperationException>(() => Normalize("public class X;\n", isRateLimitLog: false));
     }
 
+    /// <summary>
+    /// log-forging-f4 (round 4, gate 1 R2-4): each API registers the escaper and writes
+    /// its console log through ConsoleLogSink, never through Serilog's own console sink.
+    /// </summary>
+    [Theory]
+    [InlineData("admin")]
+    [InlineData("public")]
+    public void Program_registers_LogValueEscaper_and_ConsoleLogSink(string api)
+    {
+        var project = api == "admin" ? "DigitalHub.Api" : "DigitalHub.PublicApi";
+        var program = File.ReadAllText(Path.Combine(RepositoryRoot(), "api", "src", project, "Program.cs"));
+
+        Assert.True(program.Contains("ConsoleLogSink.ForConsole(", StringComparison.Ordinal), project + "/Program.cs does not write through ConsoleLogSink.ForConsole(");
+        Assert.True(program.Contains(".Enrich.With<LogValueEscaper>()", StringComparison.Ordinal), project + "/Program.cs does not register .Enrich.With<LogValueEscaper>()");
+        Assert.False(program.Contains("WriteTo.Console(", StringComparison.Ordinal), project + "/Program.cs still writes through WriteTo.Console(");
+    }
+
     /// <summary>LF line ends; the one namespace line and, in RateLimitLog.cs, the one Category line replaced.</summary>
     internal static string Normalize(string text, bool isRateLimitLog)
     {

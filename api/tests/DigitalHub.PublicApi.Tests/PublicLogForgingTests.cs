@@ -184,6 +184,30 @@ public sealed partial class PublicLogForgingTests(ITestOutputHelper output)
         AssertNoUnsafeValue(factory.Sink.All());
     }
 
+    [Fact]
+    public async Task A_scope_key_from_the_request_is_escaped()
+    {
+        using var factory = new LoggingFactory();
+        var marker = Hex8();
+        var logger = factory.Services.GetRequiredService<ILoggerFactory>().CreateLogger(LoggerCategory);
+
+        using (logger.BeginScope(new Dictionary<string, object> { ["k" + CrLf + "FAKE-" + marker] = "v" }))
+        {
+            logger.LogWarning("Scoped {Marker}", marker);
+        }
+
+        var scoped = await factory.Sink.WaitForAsync(
+            e => e.MessageTemplate.Text == "Scoped {Marker}" && Text(e, "Marker") == marker,
+            "no scoped event for " + marker);
+
+        var unsafeNames = scoped.Properties.Keys.Where(name => name.Any(IsUnsafe)).Select(Visible).ToList();
+        Assert.True(unsafeNames.Count == 0, "Raw unsafe characters in property names: " + string.Join("; ", unsafeNames));
+        var escapedName = "k\r\nFAKE-" + marker;
+        Assert.True(
+            scoped.Properties.TryGetValue(escapedName, out var value) && value is ScalarValue { Value: "v" },
+            "No property named " + escapedName + " holding \"v\"; names: " + string.Join(", ", scoped.Properties.Keys.Select(Visible)));
+    }
+
     private static bool IsRequestStarting(LogEvent e) =>
         Text(e, "SourceContext") == "Microsoft.AspNetCore.Hosting.Diagnostics"
         && e.MessageTemplate.Text.StartsWith("Request starting", StringComparison.Ordinal);
