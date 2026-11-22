@@ -459,4 +459,522 @@ This round changes only this file. The raw-character check on the file and on
 `git diff aca11b0` with it staged is quoted in the developer's reply. The symbols above are
 written as `U+XXXX` text, never as raw characters.
 
-Status: BACK TO ARCHITECT
+Round 1 rework ended `Status: BACK TO ARCHITECT` at `4d7c652` (before the rebase).
+
+## 10. Round 4: implementing the revised plan (gate 1 Round 2)
+
+`plan-approval.md` Round 2 ends `Verdict: APPROVED`, with conditions R2-1 to R2-13, and
+`plan-review.md` Round 3 ends `Verdict: APPROVED`. This section answers test-report Round 1's
+findings through the round 4 plan (3.5, 4.1.1, 4.2 commits 6 to 9, 5.7).
+
+### 10.1 Records commit and rebase (R2-1a, R2-9)
+
+- R2-1a: the round 4 records (`plan.md`, `plan-review.md`, `plan-approval.md`, and the
+  tester's `test-report.md`, untracked until then) were committed unchanged, before any code,
+  as `log-forging-f4: Record the round 4 plan, its review and approval`. Before the commit I
+  scanned the four files: the bidi, C0/DEL and C1 classes and the UTF-8 sequences of U+25D9,
+  U+266A and U+2190 each printed `0` for every file.
+- R2-9: the base moved to `3b31f96` (ADM-12e, #81). I rebased this unpushed branch onto it
+  first, before writing any round 4 code, so every round 4 run below is on the new base and
+  the post-rebase re-runs are the runs themselves.
+
+  ```
+  $ git rebase origin/rebuild/dotnet-platform
+  Successfully rebased and updated refs/heads/change/log-forging-f4.
+  $ git merge-base HEAD origin/rebuild/dotnet-platform
+  3b31f96bfca89ddbc3cdcecec5be94e56a8bf9db
+  ```
+
+  No conflict. The commits got new SHAs (old to new): `4c5a0f6` to `46e757e` (Plan),
+  `51a6eb8` to `dfaa021` (LogFormat move), `2b6d59e` to `fe46ac8` (red tests), `26ac209` to
+  `115c7a0` (fix), `1b7377a` to `2aaad64` (implementation record), `4d7c652` to `edf0f8b`
+  (rework round 1), `7e7c0c8` to `510ea25` (round 4 records). The red evidence in sections 5
+  and in `test-report.md` section 1 was taken at `2b6d59e`, which has the same tree under
+  `api/` as `fe46ac8` apart from the base's two ADM-12e files.
+- **New base figures.** The base's `push` CI run is `45009404663` (workflow CI, `success`,
+  head `3b31f96bfca89ddbc3cdcecec5be94e56a8bf9db`). I downloaded its `api-test-report`
+  artifact and ran C11's pipeline on it, with `-e 'ConsoleLogSink'` added to the `grep -v`
+  (C22):
+
+  ```
+  api-tests.trx:        total="602" failed="0"; 602 names, 6853f89bd88542c84cc98b2828be5d4de04b919707411eeab9197d80d2505236
+  public-api-tests.trx: total="102" failed="0"; 102 names, 6eb8f6741f4ca12d88fbe0dbc84408b27b0d05da92357e2ccb5bb37c81738740
+  ```
+
+  These replace plan 2.5's 596 and 102 (R2-9).
+
+### 10.2 Expected totals, stated before any run (R2-7)
+
+New tests, per the plan and the R2 conditions:
+
+| Addition | Public | Admin | Commit |
+|---|---|---|---|
+| Round 1 tests (9 log-forging; public also 18 T4 and 2 parity rows) | 29 | 9 | on the branch |
+| `ConsoleLogSink.cs` parity row | 1 | 0 | 6 |
+| T6 (5.7: 7 code-page rows and 4 facts) | 11 | 11 | 7 |
+| R2-3 fact `A_lone_carriage_return_in_exception_text_is_escaped` | 1 | 1 | 7 |
+| T7 `A_scope_key_from_the_request_is_escaped` | 1 | 1 | 7 |
+| R2-4 registration theory (rows `admin`, `public`) | 2 | 0 | 7 |
+| T4 additions (5.7: 3 rows and 1 fact) | 4 | 0 | 8 |
+| R2-3 T4 rows (`000D` alone, `000A` alone) | 2 | 0 | 8 |
+
+Expected `total=`, against the new base (102 public, 602 admin):
+
+| After | Public | Admin |
+|---|---|---|
+| The rebase (round 1 head) | 131 | 611 |
+| Commit 6 (C16) | 132 | 611 |
+| Commit 7 | 147 | 624 |
+| Commit 8 (C22) | 153 | 624 |
+
+The plan's 148 and 617 were against the old base (596 admin) and without the R2 additions:
+148 + 1 + 2 + 2 = 153, and 617 + 6 (ADM-12e) + 1 = 624. C19 and C20 each select 22 tests (12
+in `ConsoleLogSinkTests`, 10 in the log-forging class), so C21 expects `Passed: 22` per suite
+(R2-7). The registration theory's name holds `ConsoleLogSink`, so C11's `grep -v` leaves it
+out and the base name hashes still apply.
+
+### 10.3 Stopped at C16: L0 not clear (reported, not worked around)
+
+Commit 6 is `5c8f471` (`log-forging-f4: Write the console log through ConsoleLogSink`).
+C1 at its content: `dotnet build DigitalHub.slnx -c Release --no-incremental`, exit 0,
+`13 Warning(s)`, `0 Error(s)`, none outside `DigitalHub.ContentImport`. C17
+(`git diff HEAD~1 -- 'api/src/*/Program.cs'`): only the `.WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate));`
+line changes, to `.WriteTo.Sink(ConsoleLogSink.ForConsole(Console.OpenStandardOutput(), Console.OutputEncoding)));`,
+in both files.
+
+**Incident.** Before C16, L0 printed a `testhost.exe` (PID 43520) and `2` other sessions on
+`DigitalHubContent_Test`. My script printed the L0 result but did not stop on it, so it went on
+and ran the full public suite: exit 0, `Passed: 132, Total: 132`
+(`total="132" ... failed="0"`). Before the admin suite, L0 again showed PID 43520 and `3`
+sessions. I stopped my admin run, which had started, as soon as I saw the output. PID 43520 is
+`D:\work\DigitalHub\dh-platform-claude-adm-04-flake\...\DigitalHub.Api.Tests\bin\Release\net10.0\testhost.exe`,
+another agent's admin suite, so it is not mine and I left it running. No process of mine is
+left. So my public C16 run shared `DigitalHubContent_Test` with another agent's run, against
+L0 and `AGENTS.md` ("Only one agent at a time may reset or write a local database"). Its
+result is not evidence, and the other agent's run may have been disturbed by mine.
+
+C16's admin half and C18 onwards are NOT RUN. Work stops here until `DigitalHubContent_Test`
+is free (L0 back to 0). Commits 7 to 9 are not made.
+
+**The earlier public run of 132 is not evidence.** It shared `DigitalHubContent_Test` with
+another agent's run, as said above.
+
+**L0 fixed to stop, not only print.** L0 is now a script (session scratchpad, `l0.sh`) that
+exits 1, so a run chained after it with `&&` does not start, unless all of these are `0`:
+`testhost.exe` processes; `vstest.console.exe` processes; `dotnet.exe` processes whose command
+line runs `vstest.console.dll` (that is how `dotnet test` runs vstest, which the image-name
+check missed); other sessions on `DigitalHubContent_Test` (the read-only
+`sys.dm_exec_sessions` query). An empty answer counts as not clear. It runs immediately before
+each suite, as `bash l0.sh && dotnet test ...`.
+
+**C16 re-run, at `5c8f471`, after the coordinator reported the database free (13:05):**
+
+- Public: `L0 13:07:17: testhost=0 vstest=0 vstest-dll=0 sessions=0`, then exit 0,
+  `Passed!  - Failed:     0, Passed:   132, Skipped:     0, Total:   132`;
+  `total="132" executed="132" passed="132" failed="0"`. As expected (10.2).
+- Admin: `L0 13:07:38: testhost=0 vstest=0 vstest-dll=0 sessions=0`, then exit 1,
+  `Failed!  - Failed:     1, Passed:   610, Skipped:     0, Total:   611, Duration: 3 m 13 s`.
+  The failure, reported before anything else:
+
+  ```
+  Failed DigitalHub.Api.Tests.UserRoleConcurrencyTests.Two_admins_demoting_each_other_at_once_leave_one_admin [14 s]
+  A role change failed on the server: 200 {..."role":"editor"...} | 503 {..."title":"Another change to the users is in progress. Try again.","status":503,"code":"users_busy"}
+  11:07:49.246 users lock requested (sp_getapplock)
+  11:07:49.470 users lock requested (sp_getapplock)
+  11:07:54.497 answered: B demotes A: 503
+  11:07:55.636 answered: A demotes B: 200
+  ```
+
+  This test, its users lock and this change share no code: this change touches only logging.
+  The test is the one the `dh-platform-claude-adm-04-flake` worktree is named for.
+- I went to re-run that test alone. L0 stopped it:
+  `L0 13:11:10: testhost=0 vstest=0 vstest-dll=1 sessions=0`, `L0 NOT CLEAR: stopping`. The
+  process was `dotnet test tests/DigitalHub.Api.Tests/DigitalHub.Api.Tests.csproj -c Release --no-build --filter FullyQualifiedName~UserRoleConcurrencyTests --logger console;verbosity=detailed`,
+  created 13:11:08. It was not mine (I never used that logger), and it ended before I could
+  see its worktree. So another agent is running this admin test against the same database.
+  I cannot rule out that it also overlapped my admin run between two L0 checks. `sp_getapplock`
+  is database-wide, so a concurrent run can produce exactly this `users_busy` 503.
+
+C16's admin result is therefore not evidence either way. Work stops again here. Commit 7's
+test files are written in the working tree (`ConsoleLogSinkTests.cs` in both suites, T7 in both
+log-forging files, the registration theory). They are not built, run or committed.
+
+**Third attempt (after the owner's "Paused, go ahead", 22 November 2026, relayed by the
+coordinator).** L0 stopped every run before it started:
+
+```
+L0 13:13:23: testhost=1 vstest=0 vstest-dll=1 sessions=2
+L0 NOT CLEAR: stopping
+L0 13:13:26: testhost=1 vstest=0 vstest-dll=0 sessions=0
+L0 NOT CLEAR: stopping
+L0 13:13:29: testhost=0 vstest=0 vstest-dll=1 sessions=0
+L0 NOT CLEAR: stopping
+```
+
+At 13:13:38 to 13:13:40 a new run started:
+`dotnet test tests/DigitalHub.Api.Tests/DigitalHub.Api.Tests.csproj -c Release --no-build --filter FullyQualifiedName~UserRoleConcurrencyTests --logger console;verbosity=detailed`,
+with its `testhost.exe` at
+`D:\work\DigitalHub\dh-platform-claude-adm-04-flake-test\api\tests\DigitalHub.Api.Tests\bin\Release\net10.0\`.
+That is a different worktree from the paused `dh-platform-claude-adm-04-flake`, and it repeats
+the same test every few minutes. None of my tests ran in this attempt. I stopped nothing that
+is not mine.
+
+### 10.4 Resumed: C16 at `5c8f471`, with L0 clear throughout
+
+After the owner's "Try again" (22 November 2026, relayed by the coordinator), each suite runs
+through a wrapper (`run-suite.sh`, session scratchpad). It waits until `l0.sh` is clear on 3
+checks in a row, 60 s apart, for up to 30 minutes. It then runs `l0.sh` once more, chained
+with `&&`, runs the suite, and runs `l0.sh` again afterwards. Every check below printed
+`testhost=0 vstest=0 vstest-dll=0 sessions=0`.
+
+- **C16 public**, L0 at 13:24:36, 13:25:38 and 13:26:39, then 13:26:40; after, 13:26:50.
+  Exit 0, `Passed!  - Failed:     0, Passed:   132, Skipped:     0, Total:   132`;
+  `<Counters total="132" executed="132" passed="132" failed="0"`. As expected (10.2).
+- **C16 admin**, L0 at 13:26:51, 13:27:52 and 13:28:55, then immediately before the run;
+  after, 13:31:12. Exit 0,
+  `Passed!  - Failed:     0, Passed:   611, Skipped:     0, Total:   611, Duration: 2 m 13 s`;
+  `<Counters total="611" executed="611" passed="611" failed="0"`. As expected.
+  `UserRoleConcurrencyTests` passed in this run.
+
+**C17**: quoted in 10.3.
+
+**C18**, at `5c8f471`. Before it, nothing listened on 4291 or 4292, and
+`DigitalHubContent_Studio` had `0` other sessions. The public API was started from the
+Release build with the absolute content root, as the tester did:
+`"--contentRoot=D:\work\DigitalHub\dh-platform-claude-log-forging\api\src\DigitalHub.PublicApi"`.
+
+```
+$ curl --path-as-is -s -o /dev/null -w "%{http_code}\n" "http://127.0.0.1:4291/api/v1/x%0d%0aFAKE-LINE"
+404   (curl exit 0)
+4:[... INF]  Content root path: D:\work\DigitalHub\dh-platform-claude-log-forging\api\src\DigitalHub.PublicApi
+5:[2026-11-22T13:31:43.6036995+02:00 INF] c4063f49c5804c86b183d26b8ec7e1be HTTP GET /api/v1/x\r\nFAKE-LINE responded 404 in 26.3715 ms
+$ grep -c "^FAKE-LINE" c18-console.txt
+0
+```
+
+It is the same text as the tester's C14a line (`HTTP GET /api/v1/x\r\nFAKE-LINE responded 404
+in ...`), apart from the time, the id and the elapsed time. So the refactor writes the same
+line. I stopped the process (PID 24288, `dotnet.exe`, mine).
+
+### 10.5 Commit 7 (`ebcd5da`), red: C19 and C20
+
+The build (C1, `--no-incremental`) exited 0, with `13 Warning(s)` and `0 Error(s)`, none
+outside `DigitalHub.ContentImport`. The tests were committed before the run. Both runs used
+`--logger "console;verbosity=detailed"` added to C19's and C20's commands, so the passing
+rows' output (the size of S) is shown too.
+
+**C19** (public), L0 clear at 13:32:28, 13:33:29, 13:34:31 and 13:34:33; after, 13:34:41.
+Exit 1, `Total tests: 22`, `Passed: 15`, `Failed: 7`. First assertion line of each failure:
+
+```
+Console_bytes_hold_no_control_byte_on_any_code_page(codePage: 437)   code page 437, S has 35 characters: control byte 0x0F at offset 59 of 129
+Console_bytes_hold_no_control_byte_on_any_code_page(codePage: 850)   code page 850, S has 32 characters: control byte 0x07 at offset 59 of 126
+Console_bytes_hold_no_control_byte_on_any_code_page(codePage: 864)   code page 864, S has 32 characters: control byte 0x15 at offset 59 of 126
+Arabic_in_the_path_is_written_as_readable_UTF8                       The Arabic path is not in the UTF-8 text: ...2F61722F3F3F3F3F3F20726573706F6E646564...   (/ar/?????)
+Exception_text_keeps_its_line_breaks_and_escapes_other_controls      Raw control byte 0x1B at offset 84
+A_lone_carriage_return_in_exception_text_is_escaped                  A CR not followed by LF at offset 84 of 295
+A_scope_key_from_the_request_is_escaped                              Raw unsafe characters in property names: k<U+000D><U+000A>FAKE-39219b3a
+```
+
+The 15 that pass are:
+- T6.1 rows 720, 1252, 1256 and 65001, where S is empty;
+- T6.4 and T6.5;
+- the 9 round 1 log-forging tests.
+
+That is the split 5.7 predicts. Row 437 fails, and its precondition held: S holds U+25D9,
+U+266A and U+2190 on this machine. So the managed encoder reproduces F1 (R18 did not arise).
+
+**C20** (admin), L0 clear at 13:34:43, 13:35:44, 13:36:46 and 13:36:47; after, 13:36:57.
+Exit 1, `Total tests: 22`, `Passed: 15`, `Failed: 7`. The same seven fail with the same first
+lines: 437 at 0x0F/59, 850 at 0x07/59, 864 at 0x15/59, Arabic `/ar/?????`, `Raw control byte
+0x1B at offset 84`, `A CR not followed by LF at offset 84 of 283`, and
+`Raw unsafe characters in property names: k<U+000D><U+000A>FAKE-e277d3c5`.
+
+**R2-6 D, the size of S per code page** (the same in both suites):
+
+| Code page | 437 | 720 | 850 | 864 | 1252 | 1256 | 65001 |
+|---|---|---|---|---|---|---|---|
+| S | 35 | 0 | 32 | 32 | 0 | 0 | 0 |
+
+These match the reviewer's numbers. Code page 720 has an empty S, as expected, and passes at
+commit 7 as a guard. No row differs.
+
+**R2-4, the registration guard.** At commit 7, the parity filter (C2's command) exited 0 with
+`Passed: 12, Total: 12`: 9 `MustNotDrift` rows, T-D2 and the 2 registration rows. To show the
+guard can fail, I changed the public `Program.cs` console line back to
+`.WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate));`, built the public test
+project (exit 0, `0 Error(s)`) and ran the filter. It exited 1 with
+`Failed: 1, Passed: 11, Total: 12`:
+
+```
+Failed DigitalHub.PublicApi.Tests.InfrastructureParityTests.Program_registers_LogValueEscaper_and_ConsoleLogSink(api: "public")
+  DigitalHub.PublicApi/Program.cs does not write through ConsoleLogSink.ForConsole(
+```
+
+I restored the file with `git checkout -- api/src/DigitalHub.PublicApi/Program.cs`. Then
+`git status --short` showed only this record (` M docs/changes/log-forging-f4/implementation.md`),
+exit 0. The edit was never committed.
+
+### 10.6 Commit 8 (`b67f0c7`) and the T7 test correction (`df1e0cc`)
+
+**What commit 8 changes** (both copies the same, apart from the namespace line):
+- `ConsoleLogSink.ForConsole` now returns a sink with `new UTF8Encoding(false)` and ignores
+  the console's encoding. `Emit` passes the rendered line through
+  `LogValueEscaper.EscapeKeepingLineBreaks` before encoding it.
+- `LogValueEscaper` gets `EscapeKeepingLineBreaks`. It keeps a CR only when an LF follows,
+  keeps every LF, and escapes everything else in the unsafe set (R2-3).
+- `Enrich` escapes property names: a changed name is removed (`RemovePropertyIfPresent`) and
+  added again under the escaped name. `EscapeStructure` escapes the names inside a
+  `StructureValue`.
+- `LogValueEscaperTests.cs` gains the T4 theory `Escape_keeping_line_breaks_escapes_all_but_CR_and_LF`,
+  with 5 rows: `crlf` unchanged, `escape`, `line-separator`, `lone-cr` giving `\r`, and
+  `lone-lf` unchanged. It also gains the fact `Enrich_escapes_property_names`.
+
+Before the commit, the build exited 0 with `13 Warning(s)` and `0 Error(s)`. The database-free
+tests (`ConsoleLogSinkTests`, `LogValueEscaperTests`, `InfrastructureParityTests`, L0 clear at
+13:37:58) passed: `Passed: 48, Total: 48`.
+
+**R2-5, stdout and the encoder** (line numbers are the same in both copies of
+`ConsoleLogSink.cs`):
+- Line 41: `public static ConsoleLogSink ForConsole(Stream stream, Encoding consoleEncoding) => new(stream, new UTF8Encoding(false));`.
+  That encoding has no byte-order mark, and it writes U+FFFD for a lone surrogate instead of
+  throwing. Neither `Encoding.UTF8` nor `new UTF8Encoding(false, true)` is used in product code.
+- Lines 20 and 21 of the summary: "The stream belongs to the caller: the sink never closes or
+  disposes it, so the process's stdout is never closed."
+- The class does not implement `IDisposable`: `grep -n IDisposable` on both copies exits 1.
+
+**C21, first run: a failure, reported before the fix.** L0 was clear before and after each
+run (13:40:25 to 13:40:30, and 13:42:35 to 13:42:44). Both suites exited 1, with
+`Failed: 1, Passed: 21, Total: 22`:
+
+```
+Failed ...PublicLogForgingTests.A_scope_key_from_the_request_is_escaped
+  No property named k<CR LF>FAKE-3cafb4f9 holding "v"; names: Marker, SourceContext, k\r\nFAKE-3cafb4f9
+Failed ...LogForgingTests.A_scope_key_from_the_request_is_escaped
+  No property named k<CR LF>FAKE-65b1fcf2 holding "v"; names: Marker, SourceContext, k\r\nFAKE-65b1fcf2
+```
+
+The fix worked: the event's names show the escape text `k\r\nFAKE-...`, and the test's first
+assertion (no unsafe character in any name) passed. The defect was in my test. T7's expected
+name was written with a raw CR LF, `"k\r\nFAKE-"` in C#, where plan 5.7 asks for the escape
+text, `"k\\r\\nFAKE-"`. The cause: I wrote T7 through a shell heredoc, and the doubled
+backslashes came out single. The Write-tool files (T4, T6) kept their doubled backslashes; I
+checked them with `grep`. The first full run (C22) failed the same row in both suites.
+
+**The correction.** Commit `df1e0cc` (`log-forging-f4: Expect the escape text in the scope-key test`)
+changes only that one line in both log-forging files:
+
+```
+-        var escapedName = "k\r\nFAKE-" + marker;
++        var escapedName = "k\\r\\nFAKE-" + marker;
+```
+
+It does not loosen the test. It now checks exactly what 5.7 specifies, and the red result at
+commit 7 is unaffected, because commit 7 failed on the first assertion (raw characters in the
+names). Product code is unchanged by it.
+
+**A refused command, quoted.** The first re-run command after the correction began with an
+`rm -f` of four old scratch output files. The safety check refused the whole command:
+
+> Permission for this command was denied by a built-in Claude Code safety check, not by the
+> user. ... What was flagged: Dangerous rm operation detected in `rm -f $S/$n.txt`. The target
+> '$S/$n.txt' is a shell variable expansion: when $S or $n is unset or empty it becomes `/`,
+> `/*` or a top-level path.
+
+Nothing in it ran. The removal was not needed: the re-runs write new file names. So I re-ran
+the same test commands without any removal, and removed nothing. The old scratch files are
+still in the session scratchpad.
+
+**C21, after the correction.**
+- Public: L0 clear at 13:50:21, 13:51:22, 13:52:24 and 13:52:25; after, 13:52:30. Exit 0,
+  `Passed!  - Failed:     0, Passed:    22, Skipped:     0, Total:    22`.
+- Admin: L0 clear at 13:52:31, 13:53:32, 13:54:34 and 13:54:35; after, 13:54:41. Exit 0,
+  `Passed!  - Failed:     0, Passed:    22, Skipped:     0, Total:    22`.
+
+That is 12 T6 and 10 log-forging per suite, as R2-7 says.
+
+**C22, after the correction.** The trx files are named `public-api-tests-b.trx` and
+`api-tests-b.trx`, because the first run's files were not removed.
+
+- Public: L0 clear at 13:54:43, 13:55:44, 13:56:45 and 13:56:46; after, 13:56:57.
+  Exit 0, `Passed!  - Failed:     0, Passed:   153, Skipped:     0, Total:   153`.
+- Admin: L0 clear at 13:56:58, 13:57:59, 13:59:01 and 13:59:02; after, 14:01:18. Exit 0,
+  `Passed!  - Failed:     0, Passed:   624, Skipped:     0, Total:   624, Duration: 2 m 10 s`.
+- `<Counters total="153" executed="153" passed="153" failed="0"` and
+  `<Counters total="624" executed="624" passed="624" failed="0"`, the totals stated in 10.2.
+
+**C11 / C22 name check**, the plan's pipeline with `-e 'ConsoleLogSink'` added, on the two
+`-b.trx` files:
+
+```
+api-tests-b.trx         602 lines  6853f89bd88542c84cc98b2828be5d4de04b919707411eeab9197d80d2505236
+public-api-tests-b.trx  102 lines  6eb8f6741f4ca12d88fbe0dbc84408b27b0d05da92357e2ccb5bb37c81738740
+```
+
+Both equal the new base's CI run `45009404663` (10.1), so every base test still runs under its
+old name.
+
+**`UserRoleConcurrencyTests`, a flaky base test (reported, not fixed).** In the first C22 run at
+`b67f0c7`, before the T7 correction, the admin suite exited 1 with
+`Failed: 2, Passed: 622, Total: 624`. One failure was T7 (above). The other was
+`UserRoleConcurrencyTests.Two_admins_demoting_each_other_at_once_leave_one_admin`:
+
+```
+A role change failed on the server: 503 {..."title":"Another change to the users is in progress. Try again.","status":503,"code":"users_busy"} | 200 {...}
+11:47:12.217 users lock requested (sp_getapplock)
+11:47:12.347 users lock requested (sp_getapplock)
+11:47:17.363 answered: A demotes B: 503
+11:47:19.129 answered: B demotes A: 200
+```
+
+L0 was clear on every check before that run (13:44:48 to 13:46:04 and immediately before) and
+after it (13:49:02). So this time no other agent was on the database. The test failed on its
+own, the same way as in 10.3, and it passed in C16 (13:28) and in the C22 re-run (13:59). It
+tests the users lock, which this change does not touch: this change touches only logging and
+the console sink. It is the test that the `dh-platform-claude-adm-04-flake` work is about.
+Under the coordinator's instruction and gate 1's scope rules (R2-7, condition 7), it is
+recorded here as a flaky base test outside this change's scope, not fixed. Every other test
+was green.
+
+**C23**, at `b67f0c7`. The C23 and C24 binaries were built at `b67f0c7`; `df1e0cc` changes
+only tests, so the product binaries are the same.
+- **Setup.** I checked first that nothing listened on 4291, 4292 or 4299. Each API was started
+  from a `.cmd` launcher that runs `chcp 437 >nul` and then the Release `dotnet ...dll`, with
+  the console sent to a scratch file.
+  - Public: as C18, on 4291.
+  - Admin: on 4292, `--environment Production`,
+    `ConnectionStrings:Content=Server=tcp:127.0.0.1,4299;...;Connect Timeout=2`, where nothing
+    listens. Throwaway `Auth__*` values were generated in the shell and passed as environment
+    variables. They were never printed or written to a file.
+- **Requests.**
+  - `/api/v1/x%e2%97%99FORGED-LF-25D9`, `/api/v1/x%e2%99%aa%e2%97%99FORGED-CRLF` and
+    `/api/v1/x%e2%86%90[2J%e2%86%90[HFORGED-ESC-2190`: public `404` each, admin `401` each.
+  - `/ar/%d9%85%d8%b1%d8%ad%d8%a8%d8%a7`: public `404`, admin `401`.
+- **Console files, `cat -A`.** U+25D9, U+266A and U+2190 are written as their UTF-8 bytes
+  (`M-bM-^WM-^Y` is e2 97 99), not as LF, CR or ESC:
+
+  ```
+  HTTP GET /api/v1/xM-bM-^WM-^YFORGED-LF-25D9 responded 404 in 20.9985 ms
+  HTTP GET /api/v1/xM-bM-^YM-*M-bM-^WM-^YFORGED-CRLF responded 404 in 0.2713 ms
+  HTTP GET /api/v1/xM-bM-^FM-^P[2JM-bM-^FM-^P[HFORGED-ESC-2190 responded 404 in 0.1490 ms
+  HTTP GET /ar/M-YM-^EM-XM-1M-XM--M-XM-(M-XM-' responded 404 in 0.1161 ms
+  ```
+
+  The admin file gives the same four lines, with `responded 401`.
+- **Counts, for each file.** `grep -ac '^FORGED'` = `0`. `grep -ac $'\x1b'` = `0`. Lines that
+  do not start with `[` = `0`. The Arabic path's bytes (`od -An -tx1`):
+  `2f 61 72 2f d9 85 d8 b1 d8 ad d8 a8 d8 a7`, which is UTF-8, readable. Lines end with
+  `0d 0a`.
+- **Stopping.** I stopped both processes (PIDs 23600 and 6332, `dotnet.exe`, mine).
+
+**C24**: the public API, restarted the same way with
+`--Serilog:MinimumLevel:Override:Microsoft.AspNetCore.Server.Kestrel=Debug`. A raw request
+was sent through bash `/dev/tcp`:
+`printf 'GET /api/v1/x HTTP/1.1\r\nHost: a\x1bbMKhostesc\r\nConnection: close\r\n\r\n'`.
+
+```
+HTTP/1.1 400 Bad Request
+7:[... DBG]  Connection id "0HNQ8HL79NCIL" bad request data: "Invalid Host header: 'a\u001BbMKhostesc'"
+8:Microsoft.AspNetCore.Server.Kestrel.Core.BadHttpRequestException: Invalid Host header: 'a\u001BbMKhostesc'
+9-   at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.Http1Connection.EnsureHostHeaderExists()
+10-   at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.Http1Connection.TryParseRequest(...)
+$ grep -ac $'\x1b' c24-public.txt
+0
+```
+
+The `{Exception}` slot now shows `\u001B` instead of the raw ESC that the tester saw (F2). The
+stack-trace lines stay separate lines. I stopped the process (PID 38148, mine).
+`DigitalHubContent_Studio` sessions: `0` before C18 and `0` after C24, so no probe opened a
+database connection.
+
+**C13**, `git diff --stat 3b31f96...HEAD` at `df1e0cc` (merge base `3b31f96`): 19 files.
+- `api/src/`: `ConsoleLogSink.cs`, `LogFormat.cs`, `LogValueEscaper.cs` and `Program.cs`,
+  each in both APIs.
+- `api/tests/`:
+  - `ConsoleLogSinkTests.cs` in both suites;
+  - `LogForgingTests.cs` and `PublicLogForgingTests.cs`;
+  - `InfrastructureParityTests.cs` and `LogValueEscaperTests.cs`.
+- The five records.
+
+A `grep -v` for anything outside those API, test and record folders prints nothing, exit 1.
+Nothing in `website/`, `studio/`, `.github/`, `packages/`, migrations or lockfiles changed, and
+there is no `ci.yml` change and no ISO-5 file. In the public `Program.cs`, only the console
+line (27), the enricher line (25) and the request-template line (138) changed; the `KnownProxies`
+block is untouched.
+
+### 10.7 Condition 2 (R2-2) on every round 4 commit
+
+The classes are:
+- bidi and separators, `LC_ALL=C.UTF-8 grep -cP '[\x{061C}\x{200E}\x{200F}\x{2028}\x{2029}\x{202A}-\x{202E}\x{2066}-\x{2069}]'`;
+- C0 and DEL, `LC_ALL=C grep -caP '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'`;
+- C1, `LC_ALL=C.UTF-8 grep -cP '[\x{0080}-\x{009F}]'`;
+- the code-page symbols' UTF-8, `LC_ALL=C grep -caP '\xe2\x97\x99|\xe2\x99\xaa|\xe2\x86\x90'`.
+
+Each entry below is count/exit:
+
+| Scope | bidi | C0/DEL | C1 | symbols |
+|---|---|---|---|---|
+| `git show 510ea25` (records) | 0/1 | 0/1 | 0/1 | 0/1 |
+| `git show 5c8f471` (commit 6) | 0/1 | 0/1 | 0/1 | 0/1 |
+| `git show ebcd5da` (commit 7) | 0/1 | 0/1 | 0/1 | 0/1 |
+| `git show b67f0c7` (commit 8) | 0/1 | 0/1 | 0/1 | 0/1 |
+| `git diff 3b31f96...HEAD` at `b67f0c7` | 0/1 | 0/1 | 0/1 | 0/1 |
+| the 19 files of that diff (`grep -l`) | none/1 | none/1 | none/1 | none/1 |
+
+The positive controls are `printf 'a\xe2\x80\xaeb\n'`, `'a\x1bb\n'`, `'a\xc2\x85b\n'` and
+`'a\xe2\x97\x99b\n'` through the same four searches: `1`, exit 0, each.
+
+For `df1e0cc` and the final head after commit 9, the same checks are quoted in the developer's
+reply, because this file cannot hold its own commit's result. Every new source and test file
+was also scanned before its commit: 0 for each class, and no non-ASCII byte at all (`grep -caP '[\x80-\xFF]'` = 0). The Arabic in
+T6.2 is built from `(char)0x0645` and the other code points, and the code-page symbols from
+`(char)0x25D9` and the others.
+
+### 10.8 Notes the conditions ask for (R2-6)
+
+- **D.** The S sizes are quoted in 10.5: 437 has 35; 720 has 0; 850 has 32; 864 has 32; 1252,
+  1256 and 65001 have 0. They are the reviewer's figures. Row 720 passed at commit 7 as a
+  guard, like 1252, 1256 and 65001.
+- **E, first correction.** Plan 4.4 says "the `{Exception}` slot ... is not escaped". 3.5.5
+  and R4 supersede that. From commit 8, every unsafe character in the rendered line is
+  escaped, the `{Exception}` slot included, except a CR LF or LF line break (C24, T6.3, and the
+  lone-CR test). The residual R4 is now only a CR LF or LF inside an exception message.
+- **E, second correction.** Plan section 6, "Dependencies", leaves out
+  `CodePagesEncodingProvider`. It is in-box (`System.Text.Encoding.CodePages.dll` in
+  `Microsoft.NETCore.App` 10.0.12), only the T6 tests use it, and it is used through
+  `CodePagesEncodingProvider.Instance.GetEncoding(cp)` without being registered. No package
+  reference changed.
+- **The test-report findings, answered.**
+  - F1: commit 8, with T6 red at commit 7 (C19, C20) and green after (C21), and C23 on a code
+    page 437 console.
+  - F2: the line-break-preserving pass, with T6.3, the lone-CR test and C24.
+  - F3: property names are escaped (T7, T4 `Enrich_escapes_property_names`). CA2254 is handed
+    to rollout step 4b as R17, per plan 3.5.6.
+
+### 10.9 Coverage table, round 4 rows
+
+| Item | Source | Status | Evidence |
+|---|---|---|---|
+| Kept symbols never become control bytes in the console log, on any code page, in both APIs | test-report F1 | Done | T6.1 red at `ebcd5da` for 437, 850 and 864 (C19, C20), and green at `b67f0c7` (C21); C23 on a code page 437 console: `^FORGED` 0, ESC 0 |
+| Arabic in the console log is readable UTF-8 | plan 3.5.2 | Done | T6.2 red, then green; C23 bytes `d9 85 d8 b1 ...` |
+| Exception text: raw controls are escaped, and line breaks are kept | test-report F2; R2-3 | Done | T6.3 and the lone-CR test, red then green; C24 shows `\u001B` and separate stack-trace lines |
+| A scope key from the request is escaped | test-report F3 | Done | T7 red at `ebcd5da`, green after `df1e0cc`; T4 `Enrich_escapes_property_names` |
+| The sink writes no BOM and does not interleave events | plan 5.7; R19 | Done | T6.4 and T6.5, green at commits 7 and 8 |
+| The registration is held by a test that can fail | R2-4 | Done | 10.5: the guard passes, then fails on a temporary revert, which was then restored |
+| The refactor (commit 6) writes the same line | plan C16 to C18 | Done | C16 132 and 611 green (10.4); C18's line equals the tester's |
+| Every base test still runs under its old name, on the new base | R2-9 | Done | C11 hashes equal CI run `45009404663` (602 and 102 names) |
+| CI on the pull-request head | B-3 | NOT RUN | Nothing is pushed (R2-13). The `api` job ("Build (Release)", "Integration tests (Release)" `total="624"`, "Public API integration tests (Release)" `total="153"`), Security and Workflow lint cover it, including T6 on the Linux runner (R18) |
+
+### 10.10 For the tester
+
+- The merge base is now `3b31f96`. Every commit was rebased (10.1 maps the old SHAs to the new).
+- `df1e0cc` corrects T7's expected name. It is a test-only commit after the fix commit, so
+  please check that it only makes the test check the escape text 5.7 specifies.
+- `UserRoleConcurrencyTests` failed once with L0 clear (10.6). It is a flaky base test outside
+  this change, so I have not fixed it.
+- L0 is now a script that stops the run (10.3 and 10.4). The interactive console has no
+  colour now, which is R15, accepted at gate 1.
+- Not run: Vitest, Playwright and the end-to-end suite. Nothing under `website/` or `studio/`
+  changed. CI's `website`, `website-browser` and `studio` jobs cover them.
+
+Status: READY FOR TEST
