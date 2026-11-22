@@ -387,4 +387,76 @@ result).
 - The one-off raw-character slip in the first write of `PublicLogForgingTests.cs` (section 5,
   B check) never reached a commit; please repeat the B check on the commits yourself.
 
-Status: READY FOR TEST
+Round 1 ended `Status: READY FOR TEST` at `1b7377a`.
+
+## 9. Rework round 1: test-report Round 1 (`Verdict: CHANGES NEEDED`)
+
+I read `test-report.md` Round 1 in full. This round changes no code and no test. Finding F1
+cannot be fixed within the approved plan without a design choice the plan does not make, so
+the change goes back to step 1 (`docs/changes/README.md`, "Loops"; plan-approval condition 1).
+I wrote no red test for F1, because the red test depends on which remedy is chosen. No test
+was run in this round, and no database was touched.
+
+### F1 (Major): kept symbols become control bytes on a code page 437 console
+
+**What I found.** The tester's account matches the design. `LogValueEscaper` works on UTF-16
+characters and keeps every character that is not a control, a separator or a bidirectional
+character (plan 3.1). The console sink writes through `Console.Out`, and that encodes with the
+process's console output encoding. Under code page 437 that encoding maps printable symbols
+(U+25D9, U+266A, U+2190, U+2022, U+25D8, U+2302 and others) to the bytes 0x0A, 0x0D, 0x1B, 0x07,
+0x08 and 0x7F. Plan 3.1, 3.4 and 10 never consider the encoding step after rendering, and no
+residual covers it. T1 assertion 3 checks the rendered string, so it cannot see the bytes.
+
+**Why it is back to the architect.** Each remedy below changes something the plan fixes:
+plan 4.1 limits `Program.cs` to three lines and lists every file, plan 3.1 fixes the escape
+set ("every other character is kept"), and 5.1 fixes the tests. Each remedy also has
+trade-offs (Arabic readability, process-wide state, the IIS stdout log) that are design
+decisions, not implementation details.
+
+**Options, with my notes (not chosen):**
+
+| # | Remedy | For | Against | Red test it needs |
+|---|---|---|---|---|
+| A | Set `Console.OutputEncoding` to UTF-8 without a BOM at start-up, in both `Program.cs` files, before `UseSerilog` | One line per API. Arabic stays readable. It matches the tester's control run under code page 65001. No new dependency | It is process-wide, not scoped to the sink. With a real console attached it also changes the console's code page. Under IIS (the ASP.NET Core Module's stdout log) the log file becomes UTF-8. That needs confirming on Windows Server, and the tester did not measure that path. Someone reading the log with a code page 437 viewer sees mojibake, not control bytes. It is a new `Program.cs` line outside plan 4.1 | A test that captures the bytes the console sink writes. Today's suites have no such hook: `Console.OutputEncoding` is process-global in the test host, so a test that sets or reads it can interfere with other tests. That would need its own design, for example a child process run with a code page 437 console, or (B) below |
+| B | Replace `WriteTo.Console` with a sink that writes UTF-8 bytes to `Console.OpenStandardOutput()`, built on `MessageTemplateTextFormatter(LogFormat.ConsoleTemplate)`, in a new shared Infrastructure file under T-D1 | Scoped to the log sink only, whatever the console code page. Unit-testable on a `MemoryStream`: render a U+25D9 path and assert no byte in 0x00 to 0x1F (except the final CR LF) or 0x7F | New files (two copies and a parity row). It replaces the shipped sink, so the colour theme and the sink's own synchronisation are lost unless they are re-done | Byte test on the sink's stream, red against today's `Console.Out` path with a code page 437 encoder (`CodePagesEncodingProvider`, in-box) |
+| C | Also escape every character that some OEM or ANSI code page maps to a control byte, using a fixed list (the code page 437 and 850 "graphic" glyphs U+263A to U+266B, U+2190 to U+2195, U+25xx and U+2302) | Stays inside the escaper and its rule, "escape, don't drop". Works for any sink and any console. No process-wide state | The list depends on the code page and must be kept up to date. Other code pages (for example 720 Arabic, 864) map other symbols, so it is never complete. It changes plan 3.1's escape set and T4's rows | T4 rows, and a T1 row with `%e2%97%99`, asserting that the console line encoded with code page 437 holds no control byte |
+| D | Escape every non-ASCII character (`\uXXXX`) | Complete for every code page | Arabic paths become unreadable in the log, which plan 3.1 rejects ("non-ASCII letters (Arabic among them) ... kept") | As C |
+
+My lean, for the architect only: B (or A, if the IIS stdout log is confirmed to be UTF-8 and
+read as such), with a byte-level red test. In both, the escaper keeps Arabic text. I have
+not decided it and have not implemented it.
+
+### F2 (Minor): Kestrel's `BadHttpRequestException` puts raw `Host` characters into `{Exception}`
+
+Accepted. R4 in plan 10 says "no request value is known to reach `{Exception}` today", and the
+tester shows Kestrel's own exception text holding raw ESC, VT, FF, BS and DEL from the `Host`
+header, at Debug on `Microsoft.AspNetCore.Server.Kestrel` only (hidden at the shipped
+`Warning` level). R4 is the architect's text, and the plan keeps the `{Exception}` slot out
+of scope (4.4), so I have not changed either. **Correction to my own record:** my C14b note
+(section 5) said the lines after Kestrel's message were "the `{Exception}` slot's stack trace,
+which is multi-line by nature (plan 4.4, R4)". That is true for that probe. But the slot can
+also hold raw request bytes from the `Host` header, so R4's reasoning does not cover Kestrel's
+own events. For the architect, there are two options. (i) Correct R4 into a recorded residual,
+"raw request bytes can reach `{Exception}` through Kestrel's `BadHttpRequestException`, at Debug
+or below only". (ii) Escape the exception text in the console sink, with a template or a
+formatter that renders `{Exception}` through `Escape` line by line, keeping the CR LF
+between stack frames. That choice is tied to F1 option B.
+
+### F3 (Minor): nothing enforces constant message templates
+
+Accepted. All 15 log calls in `api/src` use constant templates (the tester's grep). No rule
+holds it: `api/` has no `.editorconfig`, `Directory.Build.props` or `.globalconfig` (checked:
+`ls api/.editorconfig api/Directory.Build.props .editorconfig` finds none). Raising CA2254 to
+an error needs one of those new files, or a `<WarningsAsErrors>` change in both API
+`.csproj` files. Neither is in plan 4.1, and CI's build would then also enforce it, so this is a
+scope change for the architect. The alternative is a recorded residual next to R11. Also for
+the architect: attacker text used as a scope key (the tester's harness row 12) is not escaped,
+because the escaper does not rename properties. No call site does this today.
+
+### Condition 2 on this round's edit
+
+This round changes only this file. The raw-character check on the file and on
+`git diff aca11b0` with it staged is quoted in the developer's reply. The symbols above are
+written as `U+XXXX` text, never as raw characters.
+
+Status: BACK TO ARCHITECT
