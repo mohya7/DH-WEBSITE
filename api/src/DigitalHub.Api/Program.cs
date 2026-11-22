@@ -33,6 +33,7 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
     // Sinks registered as services too; the tests use one to read the log.
     .ReadFrom.Services(services)
     .Enrich.FromLogContext()
+    .Enrich.With<LogValueEscaper>()
     .Destructure.With<SensitiveDestructuringPolicy>()
     .WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate));
 
