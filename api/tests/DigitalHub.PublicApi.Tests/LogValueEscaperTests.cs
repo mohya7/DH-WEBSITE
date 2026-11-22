@@ -112,6 +112,41 @@ public sealed class LogValueEscaperTests
         Assert.Same(level, logEvent.Properties["Level"]);
     }
 
+    [Theory]
+    // Label, hex code points, the expected output (null: unchanged). Round 4 (test-report F2) and gate 1 R2-3.
+    [InlineData("crlf", "000D 000A", null)]
+    [InlineData("escape", "001B", "\\u001B")]
+    [InlineData("line-separator", "2028", "\\u2028")]
+    [InlineData("lone-cr", "000D", "\\r")]
+    [InlineData("lone-lf", "000A", null)]
+    public void Escape_keeping_line_breaks_escapes_all_but_CR_and_LF(string label, string codePoints, string? expected)
+    {
+        var input = FromHex(codePoints);
+
+        Assert.True(string.Equals(expected ?? input, LogValueEscaper.EscapeKeepingLineBreaks(input), StringComparison.Ordinal), label);
+    }
+
+    [Fact]
+    public void Enrich_escapes_property_names()
+    {
+        var forged = "k" + FromHex("000D 000A") + "FAKE";
+        var clean = new LogEventProperty("Clean", new ScalarValue("c"));
+        var logEvent = Event(
+            new LogEventProperty(forged, new ScalarValue("v")),
+            new LogEventProperty("Structure", new StructureValue([new LogEventProperty("s" + FromHex("000A") + "x", new ScalarValue("w"))])),
+            clean);
+
+        new LogValueEscaper().Enrich(logEvent, null!);
+
+        Assert.False(logEvent.Properties.ContainsKey(forged));
+        Assert.Equal("v", StringOf(logEvent.Properties["k\\r\\nFAKE"]));
+        var structure = Assert.IsType<StructureValue>(logEvent.Properties["Structure"]);
+        var inner = Assert.Single(structure.Properties);
+        Assert.Equal("s\\nx", inner.Name);
+        Assert.Equal("w", StringOf(inner.Value));
+        Assert.Same(clean.Value, logEvent.Properties["Clean"]);
+    }
+
     /// <summary>Space-separated hex code points, such as "000D 000A", as characters.</summary>
     private static string FromHex(string codePoints) =>
         string.Concat(codePoints

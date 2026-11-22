@@ -17,34 +17,51 @@ namespace DigitalHub.PublicApi.Infrastructure;
 /// U+2069) as backslash u and four upper-case hex digits. It escapes rather
 /// than strips, so the operator still sees what was sent. Every other
 /// character is kept, ZWJ and ZWNJ included. It recurses into structures,
-/// sequences and dictionaries (keys too). A value with nothing to escape is
-/// kept as the same instance, so normal events are not changed.
+/// sequences and dictionaries (keys too), and escapes property names as well
+/// (test-report F3, a scope key taken from the request). A value with nothing
+/// to escape is kept as the same instance, so normal events are not changed.
+/// EscapeKeepingLineBreaks is the console sink's pass over a whole rendered
+/// line (test-report F2).
 /// </summary>
 public sealed class LogValueEscaper : ILogEventEnricher
 {
     public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
     {
-        List<LogEventProperty>? changed = null;
+        List<(string Name, LogEventProperty Property)>? changed = null;
         foreach (var property in logEvent.Properties)
         {
+            var name = Escape(property.Key);
             var escaped = EscapeValue(property.Value);
-            if (!ReferenceEquals(escaped, property.Value))
-                (changed ??= []).Add(new LogEventProperty(property.Key, escaped));
+            if (!ReferenceEquals(name, property.Key) || !ReferenceEquals(escaped, property.Value))
+                (changed ??= []).Add((property.Key, new LogEventProperty(name, escaped)));
         }
 
         if (changed is null)
             return;
-        foreach (var property in changed)
+        foreach (var (name, property) in changed)
+        {
+            if (!string.Equals(name, property.Name, StringComparison.Ordinal))
+                logEvent.RemovePropertyIfPresent(name);
             logEvent.AddOrUpdateProperty(property);
+        }
     }
 
     /// <summary>The value with each unsafe character escaped; the same instance when there is none.</summary>
-    public static string Escape(string value)
+    public static string Escape(string value) => Escape(value, keepLineBreaks: false);
+
+    /// <summary>
+    /// The same, but a CR LF pair and a lone LF are kept as they are, so a rendered
+    /// line keeps its own line ends and an exception's stack-trace lines. A CR that
+    /// no LF follows is escaped, so it cannot return the cursor and overwrite a line.
+    /// </summary>
+    public static string EscapeKeepingLineBreaks(string value) => Escape(value, keepLineBreaks: true);
+
+    private static string Escape(string value, bool keepLineBreaks)
     {
         var first = -1;
         for (var index = 0; index < value.Length; index++)
         {
-            if (IsUnsafe(value[index]))
+            if (MustEscape(value, index, keepLineBreaks))
             {
                 first = index;
                 break;
@@ -59,7 +76,7 @@ public sealed class LogValueEscaper : ILogEventEnricher
         for (var index = first; index < value.Length; index++)
         {
             var character = value[index];
-            if (!IsUnsafe(character))
+            if (!MustEscape(value, index, keepLineBreaks))
             {
                 builder.Append(character);
                 continue;
@@ -83,6 +100,18 @@ public sealed class LogValueEscaper : ILogEventEnricher
         }
 
         return builder.ToString();
+    }
+
+    private static bool MustEscape(string value, int index, bool keepLineBreaks)
+    {
+        var character = value[index];
+        if (!IsUnsafe(character))
+            return false;
+        if (!keepLineBreaks)
+            return true;
+        if (character == '\n')
+            return false;
+        return !(character == '\r' && index + 1 < value.Length && value[index + 1] == '\n');
     }
 
     private static bool IsUnsafe(char character) =>
@@ -144,10 +173,12 @@ public sealed class LogValueEscaper : ILogEventEnricher
         for (var index = 0; index < structure.Properties.Count; index++)
         {
             var property = structure.Properties[index];
+            var name = Escape(property.Name);
             var escaped = EscapeValue(property.Value);
-            if (properties is null && !ReferenceEquals(escaped, property.Value))
+            var same = ReferenceEquals(name, property.Name) && ReferenceEquals(escaped, property.Value);
+            if (properties is null && !same)
                 properties = [.. structure.Properties.Take(index)];
-            properties?.Add(ReferenceEquals(escaped, property.Value) ? property : new LogEventProperty(property.Name, escaped));
+            properties?.Add(same ? property : new LogEventProperty(name, escaped));
         }
 
         return properties is null ? structure : new StructureValue(properties, structure.TypeTag);
