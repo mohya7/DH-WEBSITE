@@ -279,3 +279,58 @@ describe("external script integrity check, parsed (GAP-11c)", () => {
     good('<script src="\n\t"></script>');
   });
 });
+
+describe("external script integrity check, SVG and depth (GAP-11d)", () => {
+  const full = "sha384-g4NTh/Iv5PPU4xPyhEWqPcwtNXOvdaDI8LLnyYfyNZOjKJeYQyjzQ9X5275eBjpt";
+  const svgProblem = (url: string) => `a.html: external SVG script cannot carry integrity: ${url}`;
+  const check = (body: string) => checkScriptIntegrity("a.html", page(body));
+
+  it("flags an inline SVG script href to another host", () => {
+    expect(check('<svg><script href="https://evil.example/x.js"></script></svg>')).toEqual([svgProblem("https://evil.example/x.js")]);
+  });
+
+  it("flags an inline SVG script xlink:href", () => {
+    expect(check('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><script xlink:href="//evil.example/x.js"></script></svg>')).toEqual([
+      svgProblem("//evil.example/x.js"),
+    ]);
+  });
+
+  it("flags an SVG script even when it carries integrity and crossorigin", () => {
+    expect(check(`<svg><script href="https://evil.example/x.js" integrity="${full}" crossorigin="anonymous"></script></svg>`)).toEqual([
+      svgProblem("https://evil.example/x.js"),
+    ]);
+  });
+
+  it("prefers href over xlink:href, as SVG 2 does", () => {
+    expect(check('<svg><script href="/local.js" xlink:href="https://evil.example/x.js"></script></svg>')).toEqual([]);
+    expect(check('<svg><script href="https://evil.example/x.js" xlink:href="/local.js"></script></svg>')).toEqual([
+      svgProblem("https://evil.example/x.js"),
+    ]);
+  });
+
+  it("ignores SVG scripts that are inline or same-origin", () => {
+    expect(check("<svg><script>alert(1)</script></svg>")).toEqual([]);
+    expect(check('<svg><script href="/design/abc/x.js"></script></svg>')).toEqual([]);
+  });
+
+  it("ignores href on an HTML script", () => {
+    expect(check('<script href="https://evil.example/x.js"></script>')).toEqual([]);
+  });
+
+  it("survives 5000 and 20000 levels of nesting", () => {
+    for (const n of [5000, 20000]) {
+      const started = Date.now();
+      expect(check("<div>".repeat(n) + '<script src="https://evil.example/x.js"></script>'), `${n} levels`).toEqual([
+        "a.html: external script without integrity: https://evil.example/x.js",
+      ]);
+      console.log(`GAP-11d depth ${n}: ${Date.now() - started} ms`);
+    }
+  }, 60_000);
+
+  it("reports problems in document order", () => {
+    expect(check('<template><script src="https://one.example/x.js"></script></template><script src="https://two.example/x.js"></script>')).toEqual([
+      "a.html: external script without integrity: https://one.example/x.js",
+      "a.html: external script without integrity: https://two.example/x.js",
+    ]);
+  });
+});
