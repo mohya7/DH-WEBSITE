@@ -364,7 +364,8 @@ describe("external stylesheet integrity check (GAP-11b)", async () => {
     bad("<link rel=stylesheet href=https://cdn.example/x.css>");
     bad('<link data-x="a>b" rel="stylesheet" href="https://cdn.example/x.css">');
     bad('<link rel="stylesheet" href=" https://cdn.example/x.css">', " https://cdn.example/x.css");
-    bad('<link rel="stylesheet" href="\\cdn.example/x.css">', "\\cdn.example/x.css");
+    bad('<link rel="stylesheet" href="\\\\cdn.example/x.css">', "\\\\cdn.example/x.css");
+    good('<link rel="stylesheet" href="\\cdn.example/x.css">');
     bad('<link rel="stylesheet" href="https:&#x2F;&#x2F;cdn.example/x.css">');
     bad(`<link rel="stylesheet" href="https://cdn.example/x.css?crossorigin" integrity="${full}">`, "https://cdn.example/x.css?crossorigin");
     bad(`<link rel="stylesheet" href="https://cdn.example/x.css" data-crossorigin="anonymous" integrity="${full}">`);

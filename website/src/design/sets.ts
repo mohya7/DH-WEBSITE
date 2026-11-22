@@ -15,6 +15,13 @@
  * browser refuses a tampered or substituted CDN file. The hashes were derived
  * twice, from the CDN and from the npm package or GitHub tag, and must change
  * together with the version in the URL.
+ *
+ * The Tabler Icons stylesheet carries one too (GAP-11b), derived the same way
+ * (CDN file and npm tarball, byte-identical) and changed with its version. Its
+ * font files are not covered by SRI; CSP font-src pins them to the versioned
+ * package directory. The Poppins Google Fonts CSS cannot take a hash: Google
+ * serves different CSS to each browser. It is the only exempt stylesheet, by
+ * exact URL (SRI_EXEMPT_STYLESHEETS; owner, O-1, 2026-11-22).
  */
 
 export const GOOGLE_FONTS = "https://fonts.googleapis.com";
@@ -27,10 +34,14 @@ export const LENIS = "https://cdn.jsdelivr.net/gh/studio-freight/lenis@1.0.23/bu
 export const GSAP_INTEGRITY = "sha384-g4NTh/Iv5PPU4xPyhEWqPcwtNXOvdaDI8LLnyYfyNZOjKJeYQyjzQ9X5275eBjpt";
 export const SCROLL_TRIGGER_INTEGRITY = "sha384-Z3REaz79l2IaAZqJsSABtTbhjgOUYyV3p90XNnAPCSHg3EMTz1fouunq9WZRtj3d";
 export const LENIS_INTEGRITY = "sha384-GuiQQtSonx5JfFrW04viv7KCVyTAZZKHCXVtcve0DYt8fUPKLdigmPuBh9XBEUD+";
+export const TABLER_ICONS_INTEGRITY = "sha384-mY6asDzXlnHeimHHXw8cavPeArhEcAfnCibDFiaDPex3Fudo+edh/hnT7siZz8bg";
+
+/** External stylesheets the integrity check exempts, by exact URL: Google Fonts CSS varies by user agent, so no hash holds. */
+export const SRI_EXEMPT_STYLESHEETS: readonly string[] = [POPPINS];
 
 export type HeadItem =
   | { rel: "preconnect"; href: string; crossOrigin?: true }
-  | { rel: "stylesheet"; href: string }
+  | { rel: "stylesheet"; href: string; integrity?: string }
   | { rel: "modulepreload"; href: string };
 
 export interface ScriptItem {
@@ -56,11 +67,13 @@ export interface DesignSet {
   scripts: Partial<Record<ScriptSlot, ScriptItem[]>>;
 }
 
+const tablerIcons: HeadItem = { rel: "stylesheet", href: TABLER_ICONS, integrity: TABLER_ICONS_INTEGRITY };
+
 const fonts: HeadItem[] = [
   { rel: "preconnect", href: GOOGLE_FONTS },
   { rel: "preconnect", href: GOOGLE_FONTS_STATIC, crossOrigin: true },
   { rel: "stylesheet", href: POPPINS },
-  { rel: "stylesheet", href: TABLER_ICONS },
+  tablerIcons,
 ];
 
 const css = (...names: string[]): HeadItem[] => names.map((name) => ({ rel: "stylesheet", href: `css/${name}.css` }));
@@ -132,7 +145,7 @@ export const designSets = {
   },
   "case-study": {
     from: ["cases/ministry-planning.html", "cases/data-center-transformation.html", "cases/nexthink-dex-bank.html"],
-    head: [{ rel: "stylesheet", href: TABLER_ICONS }, ...css("shared", "responsive")],
+    head: [tablerIcons, ...css("shared", "responsive")],
     scripts: { "body-end": js("shared", "nav-stay-on-page") },
   },
   service: {
