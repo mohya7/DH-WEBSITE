@@ -35,7 +35,7 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
     .Enrich.FromLogContext()
     .Enrich.With<LogValueEscaper>()
     .Destructure.With<SensitiveDestructuringPolicy>()
-    .WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate));
+    .WriteTo.Sink(ConsoleLogSink.ForConsole(Console.OpenStandardOutput(), Console.OutputEncoding)));
 
 var connectionString = builder.Configuration.GetConnectionString("Content");
 if (string.IsNullOrWhiteSpace(connectionString))

@@ -24,7 +24,7 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
     .Enrich.FromLogContext()
     .Enrich.With<LogValueEscaper>()
     .Destructure.With<SensitiveDestructuringPolicy>()
-    .WriteTo.Console(outputTemplate: LogFormat.ConsoleTemplate));
+    .WriteTo.Sink(ConsoleLogSink.ForConsole(Console.OpenStandardOutput(), Console.OutputEncoding)));
 
 // Fail closed (P-5). Its own key, so the public site's connection string is
 // never confused with the admin's. ISO-3 points it at dh_public_forms.

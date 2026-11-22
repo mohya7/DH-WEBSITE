@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace DigitalHub.PublicApi.Tests;
 
 /// <summary>
-/// ISO-2 (plan 3.4.2): eight infrastructure files are copied from the admin API and
+/// ISO-2 (plan 3.4.2): nine infrastructure files are copied from the admin API and
 /// must not drift, three of them security controls (log redaction, security
 /// headers, the safe 500 body). The two copies are compared as text, with only
 /// the namespace line and RateLimitLog's category allowed to differ. A change to
@@ -22,6 +22,7 @@ public sealed partial class InfrastructureParityTests
         "SensitiveDestructuringPolicy.cs",
         "LogFormat.cs",
         "LogValueEscaper.cs",
+        "ConsoleLogSink.cs",
     };
 
     [Theory]
