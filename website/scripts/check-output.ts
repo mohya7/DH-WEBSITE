@@ -34,7 +34,9 @@
  *   - Next's _not-found export is not in the output
  *   - every external script (an http://, https:// or protocol-relative //
  *     src, as a browser parses it) carries integrity="sha384-..." and
- *     crossorigin (GAP-11, GAP-11c). Before
+ *     crossorigin (GAP-11, GAP-11c); an inline SVG <script> whose href or
+ *     xlink:href is external is always reported, since SVG scripts do not
+ *     support integrity (GAP-11d). Before
  *     SRI_BLOCKING_FROM it is reported as a warning only; from that date a
  *     problem fails the build
  */
@@ -331,22 +333,46 @@ export function checkDesignLoading(file: string, html: string): string[] {
  */
 export const SRI_BLOCKING_FROM = "2026-11-26";
 
-type ParsedNode = { tagName?: string; attrs?: { name: string; value: string }[]; childNodes?: ParsedNode[]; content?: ParsedNode };
+type ParsedNode = {
+  tagName?: string;
+  namespaceURI?: string;
+  attrs?: { name: string; value: string; namespace?: string; prefix?: string }[];
+  childNodes?: ParsedNode[];
+  content?: ParsedNode;
+};
 
-/** Every <script> element's attributes, as a browser's HTML parser reads them (parse5, the WHATWG tokenizer; GAP-11c). */
-function scriptElements(html: string): Map<string, string>[] {
-  const found: Map<string, string>[] = [];
-  const walk = (node: ParsedNode) => {
+const SVG_NS = "http://www.w3.org/2000/svg";
+const XLINK_NS = "http://www.w3.org/1999/xlink";
+
+type ScriptElement = { svg: boolean; attrs: Map<string, string>; href?: string };
+
+/**
+ * Every <script> element, in document order, as a browser's HTML parser reads it (parse5, the WHATWG
+ * tokenizer; GAP-11c). The walk uses an explicit stack, so depth is bounded only by the heap (GAP-11d).
+ * For an SVG script, href is the URL the browser loads: a plain href, else xlink:href (SVG 2).
+ */
+function scriptElements(html: string): ScriptElement[] {
+  const found: ScriptElement[] = [];
+  const stack: ParsedNode[] = [parse(html) as unknown as ParsedNode];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
     if (node.tagName === "script") {
       // parse5 lower-cases names, decodes character references, and already drops a duplicate attribute after the first.
       const attrs = new Map<string, string>();
       for (const attr of node.attrs ?? []) if (!attrs.has(attr.name)) attrs.set(attr.name, attr.value);
-      found.push(attrs);
+      const svg = node.namespaceURI === SVG_NS;
+      let href: string | undefined;
+      if (svg) {
+        const list = node.attrs ?? [];
+        href = (list.find((attr) => attr.name === "href" && !attr.namespace) ?? list.find((attr) => attr.name === "href" && attr.namespace === XLINK_NS))?.value;
+      }
+      found.push({ svg, attrs, href });
     }
-    for (const child of node.childNodes ?? []) walk(child);
-    if (node.content) walk(node.content);
-  };
-  walk(parse(html) as unknown as ParsedNode);
+    // Children before content was the old visit order; push in reverse so they pop in document order.
+    if (node.content) stack.push(node.content);
+    const children = node.childNodes ?? [];
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+  }
   return found;
 }
 
@@ -367,7 +393,12 @@ function isExternalSrc(src: string): boolean {
 /** Every external <script src> must carry a sha384 integrity and crossorigin (GAP-11). */
 export function checkScriptIntegrity(file: string, html: string): string[] {
   const problems: string[] = [];
-  for (const attrs of scriptElements(html)) {
+  for (const { svg, attrs, href } of scriptElements(html)) {
+    if (svg) {
+      // SVG <script> does not implement SRI, so integrity there would be false assurance.
+      if (href !== undefined && isExternalSrc(href)) problems.push(`${file}: external SVG script cannot carry integrity: ${href}`);
+      continue;
+    }
     const src = attrs.get("src");
     if (src === undefined || !isExternalSrc(src)) continue;
     // A sha384 digest is 48 bytes: exactly 64 base64 characters, no padding. The value is a
