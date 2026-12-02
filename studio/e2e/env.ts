@@ -28,6 +28,24 @@ export function e2eSiteAddress(configured: string | undefined, studioPort: strin
 
 export const e2eSiteUrl = e2eSiteAddress(process.env.DH_E2E_SITE_URL, e2eStudioPort);
 
+/* ISO-5 stubs, implemented in the next commit. */
+export const e2ePublicApiPort: string = "";
+export const e2eWebsitePort: string = "";
+export const e2ePublicApiOrigin: string = "";
+export const e2eWebsiteOrigin: string = "";
+
+export function publicFormsConnectionString(_raw?: string): string {
+  throw new Error("not implemented (ISO-5)");
+}
+
+export function publicApiProcessEnv(_parent: NodeJS.ProcessEnv): Record<string, string> {
+  throw new Error("not implemented (ISO-5)");
+}
+
+export function assertPublicApiEnv(_env: Record<string, string | undefined>): void {
+  throw new Error("not implemented (ISO-5)");
+}
+
 const studioRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(studioRoot, "..");
 

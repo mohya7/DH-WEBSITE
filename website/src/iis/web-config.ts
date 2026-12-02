@@ -70,6 +70,8 @@ const tagManagerConnect = "https://www.googletagmanager.com https://*.google-ana
 /** Whether the site loads Tag Manager, which widens the policy. */
 export interface WebConfigOptions {
   tagManager?: boolean;
+  /** ISO-5 stub: accepted and not yet used. */
+  publicFormsApi?: string;
 }
 
 function policy(style: string, tagManager: boolean): string {
