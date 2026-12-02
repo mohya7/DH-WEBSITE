@@ -46,12 +46,10 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddDigitalHubForms();
 builder.Services.AddScoped<IFormsData, PublicFormsData>();
 
-var knownProxies = new List<IPAddress>();
-foreach (var value in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
-{
-    if (IPAddress.TryParse(value.Value, out var address))
-        knownProxies.Add(address);
-}
+// ISO-5: this one call checks both AllowedHosts and ForwardedHeaders:KnownProxies.
+// Outside Development and Testing it stops the API unless AllowedHosts lists exact
+// hosts and KnownProxies lists at least one valid address (no default, no "*").
+var knownProxies = DeploymentSettings.KnownProxies(builder.Configuration, builder.Environment);
 
 // An empty or missing KnownProxies list must not trust X-Forwarded-For.
 // ASP.NET Core treats an empty KnownProxies list as every sender, so a forged
