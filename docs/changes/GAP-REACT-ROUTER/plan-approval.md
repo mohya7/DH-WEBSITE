@@ -19,5 +19,21 @@ Approved. `plan-review.md` round 1 is `Verdict: APPROVED` with four Minors.
 
 ## Accepted Minors
 I accept all four Minors, handled as set out in conditions 1 to 4.
+Round 1 verdict: APPROVED
+
+## Round 2
+
+### Decision
+Approved. `plan-review.md` round 2 is `Verdict: APPROVED` with one carried Minor.
+
+### Reasons
+- Taking `set-cookie-parser` 2.7.2 -> 2.7.3 into scope follows B-7, because npm chose that version when it regenerated the lockfile. It is a direct dependency of react-router, its range (`^2.6.0`) is unchanged, there is one copy, and it is a patch release. Keeping 2.7.2 would need an `overrides` entry or a hand-edited lockfile, and neither makes the change safer.
+- Scope is still one topic in two studio/ files. There is no conflict with PR #85 and no new owner decision: the transitive patch falls within the owner's request.
+- The red evidence commit 7ba4566 comes before any bump commit, so B-6 is already met.
+
+### Conditions (updates to round 1)
+- Condition 5, revised: the lockfile diff may move only `react-router` (7.18.5), `react-router-dom` (7.18.5) and `set-cookie-parser` (2.7.3). If it moves any other entry, stop and report it before you commit. Show `npm ls react-router react-router-dom set-cookie-parser` in the test evidence.
+- Carried Minor (B-6 order): I accept it as already satisfied. `implementation.md` must still state the commit order: 7ba4566 (red) before the bump commit.
+- Conditions 1 to 4 and 6 are unchanged.
 
 Verdict: APPROVED

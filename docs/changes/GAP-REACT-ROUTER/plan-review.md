@@ -21,3 +21,21 @@
 - Rollback (revert the PR) is adequate for a two-file dependency pin. The risks are specific.
 
 Verdict: APPROVED
+
+## Round 2
+
+Scope of this round: revision 2, which accepts `set-cookie-parser` 2.7.2 -> 2.7.3 into scope.
+
+### Findings
+
+1. **Minor — §5 / §11, carried from Round 1 finding 1 (B-6).** The plan still does not say that `audit-before.json` is committed before the bump commit. Since the bump is already in the working tree, the developer can stage and commit the evidence files first. Would satisfy: `implementation.md` records that commit order.
+
+### Checked and sound
+
+- The claims hold. `react-router@7.18.5` declares `set-cookie-parser: ^2.6.0` (checked with `npm view`, same as 7.18.4). The lockfile has a single `node_modules/set-cookie-parser` at 2.7.3 with integrity and the registry URL. The working-tree lockfile diff moves only the three versions named. `git diff --stat` shows only `studio/package.json`, `studio/package-lock.json` and plan.md.
+- The decision is sound. Accepting the move is what B-7 asks for: npm chose the version. Option (b), an `overrides` entry or a hand-edited lockfile, is a real alternative and is rightly rejected. Neither option weakens a gate (P-6).
+- The test plan was updated. `npm ls` now covers set-cookie-parser. The coverage row names the three-package limit, and condition 5 still applies to any other entry. Round 1 finding 4 (duplicate `tsc -b`) is addressed.
+- Scope is still one topic (B-8). website/ and the workflows are untouched. No owner decision is needed: the transitive patch is inside the owner's request to patch react-router.
+- The new risk (a server-side cookie helper the Studio does not use) is specific and covered by the build, unit tests and CI e2e.
+
+Verdict: APPROVED
