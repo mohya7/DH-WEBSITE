@@ -257,10 +257,17 @@ On the public forms API site, both of these are **must-set**. Outside the
 environment is `Production` and is strict.
 
 - **`AllowedHosts`**: the exact host the API receives behind ARR, `;`-separated if
-  there is more than one, with no blank entry and no `*`. That is the website's
-  domain (decision D1) if ARR keeps `Host`.
+  there is more than one. That is the website's domain (decision D1) if ARR keeps
+  `Host`. Refused at startup: a blank entry, spaces around an entry, any `*`, and
+  `0.0.0.0`, `[::]` or any other unspecified address. ASP.NET Core host filtering
+  reads `*`, `[::]` and `0.0.0.0` as "any host", so none of them can be used to
+  get around the check.
 - **`ForwardedHeaders__KnownProxies__0..n`**: the address ARR connects to the API
-  from, as an IP address. Every entry must be valid; a bad entry stops the API.
+  from, written in canonical form: dotted-quad IPv4 such as `10.0.0.5`, or IPv6 as
+  .NET prints it, lower case and compressed, such as `::1`. Shorthand (`127.1`),
+  hexadecimal (`0x7f.0.0.1`) and zero-padded (`010.0.0.1`, which .NET reads as
+  `8.0.0.1`) entries, ranges and anything else that is not such an address stop
+  the API.
 
 What goes wrong otherwise:
 
