@@ -18,7 +18,7 @@ const redirect = (fromPath: string, toPath: string, statusCode = 301): Redirect 
 /** The public forms API address every render is given; the build requires one (ISO-5). */
 const publicFormsApi = "http://127.0.0.1:5098";
 
-function render(redirects: readonly Redirect[], options: WebConfigOptions = {}): string {
+function render(redirects: readonly Redirect[], options: Partial<WebConfigOptions> = {}): string {
   return renderWebConfig(redirects, { publicFormsApi, ...options });
 }
 

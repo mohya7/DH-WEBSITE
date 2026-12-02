@@ -3,11 +3,15 @@
  *
  * Writes out/web.config from the prepared content's redirects. The pages are
  * already in out/; this adds the IIS configuration that serves them.
+ *
+ * PUBLIC_FORMS_API_URL is required (ISO-5): the one proxy rule forwards
+ * /api/v1/public/<word> to that origin. Without it the build stops here.
  */
 import fs from "node:fs";
 import path from "node:path";
 import type { BuildContent } from "../src/content/build-content";
 import { tagManagerId } from "../src/content/tag-manager";
+import { readPublicFormsApi } from "../src/iis/public-forms-api";
 import { WebConfigError, renderWebConfig } from "../src/iis/web-config";
 
 /** Next's app router also emits _not-found.html. The site uses 404.html; the extra file is not served. */
@@ -37,8 +41,10 @@ function main(): void {
   const content = JSON.parse(fs.readFileSync(contentFile, "utf8")) as BuildContent;
   removeNotFound(outDir);
   const tagManager = tagManagerId(content.settings) !== null;
-  fs.writeFileSync(path.join(outDir, "web.config"), renderWebConfig(content.redirects, { tagManager }));
+  const publicFormsApi = readPublicFormsApi();
+  fs.writeFileSync(path.join(outDir, "web.config"), renderWebConfig(content.redirects, { tagManager, publicFormsApi }));
   console.log(`web.config: ${content.redirects.length} redirect(s) from the redirects table, written to out/web.config.`);
+  console.log(`web.config: /api/v1/public/<word> is proxied to the public forms API at ${publicFormsApi}, and nothing else is.`);
   console.log(`web.config: content security policy ${tagManager ? "with the Tag Manager and GA4 hosts (a container id is set)" : "without Tag Manager hosts (no container id)"}.`);
 }
 

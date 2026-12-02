@@ -56,6 +56,7 @@ import { designSets, type DesignSetName, type ScriptSlot } from "../src/design/s
 import { parseRichText } from "@digitalhub/blocks/richtext/document";
 import { behaviorUrl, consentStyleUrl } from "../src/design/behaviors";
 import { tagManagerId } from "../src/content/tag-manager";
+import { readPublicFormsApi } from "../src/iis/public-forms-api";
 import { renderWebConfig } from "../src/iis/web-config";
 import { jsonLdBodies } from "../src/seo/csp";
 import { renderLlms, renderRobots, renderSitemap } from "../src/seo/files";
@@ -489,7 +490,7 @@ function main(): void {
   const html = walk(path.join(websiteRoot, "out"))
     .filter((file) => file.endsWith(".html"))
     .map((file) => ({ path: path.relative(path.join(websiteRoot, "out"), file).split(path.sep).join("/"), html: fs.readFileSync(file, "utf8") }));
-  const expectedConfig = renderWebConfig(content.redirects, { tagManager });
+  const expectedConfig = renderWebConfig(content.redirects, { tagManager, publicFormsApi: readPublicFormsApi() });
   if (!fs.existsSync(configFile)) report.problems.push("web.config is missing from the build output.");
   else if (fs.readFileSync(configFile, "utf8") !== expectedConfig) report.problems.push("out/web.config does not match the redirects and the container id in the content.");
   else console.log(`web.config: ${content.redirects.length} redirect(s), report-only content security policy${tagManager ? " with Tag Manager hosts" : ""}, custom 404 and 500.`);

@@ -15,14 +15,15 @@
 import type { BuildContent } from "./build-content";
 import { tagManagerId } from "./tag-manager";
 import { validateContent } from "./validate";
-import { WebConfigError, renderWebConfig } from "../iis/web-config";
+import { WebConfigError, redirectCheckPublicFormsApi, renderWebConfig } from "../iis/web-config";
 
 /** Every problem the two checks find, as readable lines. Empty when both pass. */
 export function checkContent(content: BuildContent): string[] {
   const problems = validateContent(content);
   const tagManager = content.settings != null && tagManagerId(content.settings) !== null;
   try {
-    renderWebConfig(content.redirects ?? [], { tagManager });
+    // The XML is thrown away, so the public forms API address is a fixed placeholder (ISO-5).
+    renderWebConfig(content.redirects ?? [], { tagManager, publicFormsApi: redirectCheckPublicFormsApi });
   } catch (error: unknown) {
     if (!(error instanceof WebConfigError)) throw error;
     problems.push(error.message);
