@@ -23,7 +23,7 @@ Branch `change/GAP-11b`, rebased onto `origin/rebuild/dotnet-platform` at `266b1
   - `scriptElements` is generalised into `elements(html, tagName)`; `scriptElements` is now `elements(html, "script")`, so the script gate is unchanged.
   - A shared `hasSha384` helper carries the token rule; `checkScriptIntegrity` uses it with the same behaviour.
   - New `checkStylesheetIntegrity(file, html)`: every `link` whose `rel` contains the token `stylesheet` (split on ASCII whitespace, case-insensitive), with an external `href` by `isExternalSrc`, needs a full sha384 token and a `crossorigin` attribute, unless `new URL(href, OWN_BASE).href` equals an entry of `SRI_EXEMPT_STYLESHEETS` exactly.
-  - `STYLESHEET_SRI_BLOCKING_FROM`, its own constant: `"2026-11-30"` in round 1, `"2026-12-10"` from round 2. `SRI_BLOCKING_FROM` stays `"2026-11-26"`.
+  - `STYLESHEET_SRI_BLOCKING_FROM`, its own constant: `"2026-11-30"` in round 1, `"2026-12-10"` in round 2, `"2026-12-11"` from round 3. `SRI_BLOCKING_FROM` stays `"2026-11-26"`.
   - `main()` prints a `Stylesheet integrity:` line and adds failures to `report.problems`.
   - Header bullet added.
 - `website/test/design.test.ts`, `website/test/output.test.ts`: the new describes (below). No existing test changed.
@@ -121,6 +121,54 @@ The coordinator sent the change back for another developer round: the tester sta
 | `out/` diff against a base build of `6e2857b` (temporary detached worktree, removed afterwards) | 0 | Same file list; `changed=28 other=0`. Every difference is exactly the two Tabler attributes. |
 | Section and screenshot parity | NOT RUN in round 2 | Round 1 results stand. This round changes one date constant in the build check and touches no rendered output; the `out/` diff above shows the pages are the same as on the new base apart from the two attributes. |
 
+## Round 3 (2026-12-02)
+
+The owner resumed the change on 2026-12-02 ("Yes, resume GAP-11b", relayed by the coordinator). Since round 2, #85 (GAP-FAST-URI), #83, #84 and #87 (GAP-11d) have merged. GAP-11d changes `website/scripts/check-output.ts`: it adds SVG script handling and replaces the recursive walk with an explicit stack.
+
+1. **Rebase onto `77d1654`.** There were two conflicts.
+   - **`website/test/output.test.ts`** (red-test commit): GAP-11d's describe and mine were both added at the end of the file. I kept both, each closed in full. My first attempt nested my describe inside GAP-11d's, so I aborted that rebase and redid it, before anything was committed on top.
+   - **`website/scripts/check-output.ts`** (fix commit):
+     - GAP-11d's `ParsedNode`, `SVG_NS`, `XLINK_NS`, `ScriptElement` and its stack-based `scriptElements` are kept byte for byte, and `checkScriptIntegrity` keeps GAP-11d's SVG branch.
+     - My round-1 generic `elements(html, tag)` is dropped. In its place is a new `linkElements(html)` that walks the same way: an explicit stack, document order, template content included. It takes HTML-namespace `<link>` only.
+     - `hasSha384` stays shared. In `checkScriptIntegrity` it replaces the same inline token test, with the same behaviour.
+     - GAP-11d's tests all pass unchanged (`test/output.test.ts` in the 70/70 below).
+   - The commits were replayed as they were. The date in the fix commit stays `"2026-11-30"`, and the later commits move it.
+   - New SHAs:
+
+     | Commit | SHA |
+     | --- | --- |
+     | Plan | `869c3a5` |
+     | Red tests | `1646792` |
+     | Fix | `8febac1` |
+     | Round-1 record | `b0b3019` |
+     | Round-2 date | `bb56cd8` |
+     | Round-2 record | `20464c1` |
+     | Round-2 retries | `7fde476` |
+2. **Blocking date: `"2026-12-11"`** (`cf8ee8f`).
+   - The merge cannot come before about 2026-12-04, and the G1 rule gives a new gate seven days of warnings after its merge. That gives 2026-12-11; nothing in my reasoning points later.
+   - Test 9's lower bound is now `>= "2026-12-11"`.
+   - If the merge comes after 2026-12-04, the date must move again. Gate 2 checks it, and the owner should be told the date when asked to confirm the push.
+   - `SRI_BLOCKING_FROM` stays `"2026-11-26"`, so the script gate blocks, and it passes.
+
+### Round 3 commands (in `website/`)
+
+| Command | Exit | Key output |
+| --- | --- | --- |
+| `git fetch`; `git rebase origin/rebuild/dotnet-platform` | 0 after resolution | the two conflicts above |
+| `npm ci` | 0 | |
+| `npm run typecheck` | 0 | |
+| `npx vitest run test/output.test.ts test/design.test.ts` | 0 | `Tests 70 passed (70)`: GAP-11, 11c, 11d and 11b checks |
+| `npm test` | 0 | `Tests 500 passed \| 1 skipped (501)`. `screenshot-parity-browser.test.ts` passed this time: port 4284 was free. |
+| `CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg npm run build` | 0 | `Script integrity: … (blocking).` `Stylesheet integrity: every external stylesheet carries a sha384 integrity and crossorigin, apart from the exact exempt URLs (warning only until 2026-12-11).` `Build output checks passed.` This build ran while `npm test` was running, and both passed. |
+| `npm run design:check` | 0 | `All 25 files match: 24 identical, 1 ported with the recorded change.` |
+| `npm run check:csp` | 0 | `Loaded 28 pages`; the same single report-only `style-src-elem blocked inline` line on `/careers/apply` as before |
+| `npm audit --audit-level=high` | 0 | `found 0 vulnerabilities` (#85 moved fast-uri to 3.1.9) |
+| `WEBSITE_TEST_PORT=4234 npx playwright test` | 0 | `4 passed`, `25 skipped` (consent and container-gated, by design) |
+| `out/` diff against a base build of `77d1654` (temporary detached worktree `dh-platform-claude-gap-11b-base`, removed afterwards) | 0 | Same file list; `changed=28 other=0`. Only the two Tabler attributes differ. |
+| Section and screenshot parity | NOT RUN in round 3 | Round-1 results stand: the rendered pages match the new base except for the two attributes (the `out/` diff above). |
+
+I did not touch the stale tester checkouts `-test` and `-tbase`, and I stopped no process.
+
 ## Coverage table
 
 | Item | Source | Status | Evidence |
@@ -130,13 +178,13 @@ The coordinator sent the change back for another developer round: the tester sta
 | Font files' SRI and CORS position recorded | brief | Done | Residual risk section; Chromium check: woff2 200, font face loaded |
 | `check-output.ts` checks external `<link rel=stylesheet>` with parse5 | brief; GAP-11c | Done | `checkStylesheetIntegrity`; tests 5, 6, 8 pass |
 | Google Fonts exemption is the exact POPPINS URL only | brief; O-1 | Done | test 7 (Roboto, `http:`, `/css`, evil host all rejected; exact Poppins with `&amp;` accepted); test 1 asserts `[POPPINS]` |
-| New gate has its own `STYLESHEET_SRI_BLOCKING_FROM` (merge + 7 days) | G1 rule; condition 1 | Done | `2026-12-10` (round 2: expected merge 2026-12-03 + 7); test 9 now asserts `>= "2026-12-10"`; build prints `warning only until 2026-12-10` |
+| New gate has its own `STYLESHEET_SRI_BLOCKING_FROM` (merge + 7 days) | G1 rule; condition 1 | Done | `2026-12-11` (round 3: earliest merge about 2026-12-04, plus 7); test 9 asserts `>= "2026-12-11"`; build prints `warning only until 2026-12-11` |
 | `SRI_BLOCKING_FROM` stays 2026-11-26; GAP-11/11c tests unchanged and green | GAP-11c | Done | test 9 asserts it; output.test.ts 35/35; `Script integrity` line unchanged |
 | Failing tests shown first | brief | Done | `2d9db20`, red run quoted; test correction reported above |
-| `npm test`, typecheck, build (snapshot, digitalhub.com.eg), design:check, check:csp pass | brief; condition 2 | Done | Commands table. `npm test`'s 27 failures were port 4284 held by another agent and a load timeout; both files pass alone (57 passed, 1 skipped) |
+| `npm test`, typecheck, build (snapshot, digitalhub.com.eg), design:check, check:csp pass | brief; condition 2 | Done (round 3: full `npm test` 500 passed, 1 skipped) | Commands table. `npm test`'s 27 failures were port 4284 held by another agent and a load timeout; both files pass alone (57 passed, 1 skipped) |
 | Browser suite passes | brief | Done | 4 passed, 25 skipped by design, port 4231 |
 | `npm audit --audit-level=high` passes (fast-uri moderate known) | brief | Done | exit 0, 1 moderate (fast-uri) |
-| Built `out/` identical to base apart from the new attributes | brief (design locked) | Done | round 1 against `266b124` and round 2 against `6e2857b`: both `changed=28 other=0`, same file list |
+| Built `out/` identical to base apart from the new attributes | brief (design locked) | Done | against `266b124` (round 1), `6e2857b` (round 2) and `77d1654` (round 3): each `changed=28 other=0`, same file list |
 | Section and screenshot parity with feature/interviewer-portal | brief; CLAUDE.md | Done, with differences that already existed | sections 104/119, one known apply-form difference; screenshots 156 captures, 41 not matching against 37 on the base in the same session; the 5 changed rows are the known services-page noise (Commands table); WebKit not run; tester to check the four services rows by eye |
 | API/e2e evidence from CI | brief | Moved to CI | `api` and `e2e` jobs on the pull request; not run locally |
 | O-1 answered in the owner's words | P-7 | Done, relayed | Owner's words quoted above, relayed by the orchestrator session, 2026-11-22; gate 2 judges the relay |
