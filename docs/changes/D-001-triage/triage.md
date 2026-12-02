@@ -41,10 +41,28 @@ dispositions are in `plan.md` section 2a.
 | T6 instability | 6 | D-001f |
 | **Total** | **131** (125 differs + 4 error + 2 unstable) | |
 
-Note for D-001c: all nine `/about` captures also report images 40-45 (team
-cards) as one-sided, although `assets/team/*.webp` exist on the reference
-branch. Which side failed is not in this run's text; the D-001a message will
-name it on the next run.
+**Finding for D-001b and D-001c (local run with the D-001a message,
+chromium only, 2026-12-02).** All nine `/about` captures also report images
+40-45 (team cards) as one-sided. The new message names the side: the old page
+renders the team photos from `assets/uploads/`, not from `assets/team/`, and
+these six files are also missing from the reference branch:
+
+```
+/about  did not load on the old page: /assets/uploads/1786631263690-headsss-for-the-website-01.webp
+/about  did not load on the old page: /assets/uploads/1786631301742-headsss-for-the-website-02.webp
+/about  did not load on the old page: /assets/uploads/1786631398708-headsss-for-the-website-03.webp
+/about  did not load on the old page: /assets/uploads/1786631359904-headsss-for-the-website-04.webp
+/about  did not load on the old page: /assets/uploads/1786631464473-headsss-for-the-website-05.webp
+/about  did not load on the old page: /assets/uploads/1786631523968-headsss-for-the-website-06.webp
+```
+
+So T1 covers 12 missing reference files, not the six that plan section 2a and
+O-1 name. The local run confirms that the other six are old-side failures on the
+pages the plan lists (`/`, `/partners`, the five partner pages,
+`/services/enterprise-software`). No new-side image failed. The `/about` card
+width (T3) may in part come from the broken-image boxes on the old side, as the
+plan already suspects for T2. The architect should take this into account for
+D-001b and D-001c. O-1 was answered for six files only.
 
 ## Captures
 
