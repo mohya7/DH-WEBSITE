@@ -80,3 +80,32 @@ As plan section 10 says: whichever change lands second rebases and resolves the 
 | npm test, build (snapshot), check:csp, npm audit --audit-level=high pass | Owner request | Done | Build, check:csp and audit exit 0. npm test: every test this change affects passes. The remaining failures also fail on base (environmental), or are load timeouts that pass when run alone; see the note |
 
 Status: READY FOR TEST
+
+## Round 2: rebase onto 6e2857b (2026-12-02)
+
+Owner: "Rebase and retest". No findings to answer; this round only rebases.
+
+- `git fetch`; base moved 3b31f96 -> 6e2857b (GAP-05, #82). `git rebase origin/rebuild/dotnet-platform`
+  conflicted in `docs/deferred-items.md` only. Resolved by taking 6e2857b's file and removing
+  D-002 and D-003. GAP-05 added D-001 (screenshot comparison not blocking), so no numbering
+  collision; D-001 kept unchanged. Commits rebased: 1a08732 (plan), 106fae1 (red tests),
+  38fae7f (fix + deferred-items), b8bed46, dd7aa5b.
+- New base commits touching `website/scripts/check-output.ts` or `website/test/output.test.ts`:
+  none (`git diff --stat 3b31f96 6e2857b` lists only ci.yml, GAP-05 docs, deferred-items.md,
+  parity-gates.test.ts, tools/section-compare/*).
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm ci` | 0 | installed |
+| `npx vitest run test/output.test.ts` | 0 | 38 passed |
+| `npm test` (port 4284 free, no other run) | 0 | 25 files; 492 passed, 1 skipped |
+| `CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg npm run build` | 0 | "Script integrity: every external script carries a sha384 integrity and crossorigin (blocking)." "Build output checks passed." |
+| `npm run check:csp` | 0 | report-only violations logged as before (inline style on /careers/apply) |
+| `npm audit --audit-level=high` | 0 | no high or critical |
+| `git diff --no-index --stat <6e2857b out> out` (temporary detached worktree, removed) | 0 | identical, no output |
+
+`SRI_BLOCKING_FROM` is still `"2026-11-26"`. Today (2026-12-02) is past it, so the integrity
+check now runs blocking; the build reports "(blocking)" and passes because every external
+script carries integrity.
+
+Status: READY FOR TEST
