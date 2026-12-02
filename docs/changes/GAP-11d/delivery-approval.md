@@ -94,3 +94,43 @@ Plan-review Minors, all handled at gate 1: (1) the owner decision is quoted here
 ---
 
 Verdict: APPROVED
+
+## Round 2 (2026-12-02)
+
+Head `fc60fc0` on `change/GAP-11d`, rebased onto `origin/rebuild/dotnet-platform` `6e2857b` after GAP-05 (#82) conflicted in `docs/deferred-items.md`. Owner: "Rebase and retest". Records read: `implementation.md` round 2 (READY FOR TEST), `test-report.md` Round 2 (`Verdict: APPROVED`, no findings).
+
+### Decision
+
+Approved. The rebase changed only the resolution of `docs/deferred-items.md`; the code commits are unchanged in content, and the retest covers the new base, including the build now running the integrity check in blocking mode.
+
+### Verified myself
+
+- `git log origin/rebuild/dotnet-platform..HEAD`: plan `1a08732`, red tests `106fae1` before fix `38fae7f`, then records `b8bed46`, `dd7aa5b`, `fc60fc0`. Every subject starts `GAP-11d:` and carries the `Co-Authored-By` trailer (B-4). Red-first order kept (B-6).
+- `git diff --stat origin/rebuild/dotnet-platform...HEAD` (merge base `6e2857b`): only `website/scripts/check-output.ts`, `website/test/output.test.ts`, `docs/deferred-items.md` (34 deletions: D-002, D-003) and `docs/changes/GAP-11d/*`. In scope.
+- `npx vitest run test/output.test.ts` on `fc60fc0`, from `website/`: exit 0, `Tests 38 passed (38)`.
+- Tester's EADDRINUSE on 4284: the failing file is `test/screenshot-parity-browser.test.ts`, which this change neither touches nor loads; it passed on base when the port was free, and the developer's own `npm test` on the rebased head with the port free gave 492 passed, 1 skipped. Accepted; CI `website` job is the deciding run.
+- Base moved again after the retest: `origin/rebuild/dotnet-platform` is now `17a9625` (GAP-REACT-ROUTER, #86), which touches only `studio/package*.json` and `docs/changes/GAP-REACT-ROUTER/*`. Disjoint from this change; `git merge-tree --write-tree HEAD origin/rebuild/dotnet-platform` merges cleanly. No further rebase required for a squash merge; CI on the PR runs against the merge result.
+
+### Open items
+
+- The `test-report.md` Round 2 section and this section are uncommitted in the worktree; commit them before the push.
+- CI, Security and Workflow lint on the final head; run ids to be quoted in the PR.
+- Owner confirmation to push and open the PR, and the owner's squash merge.
+- GAP-11b still overlaps the same two files; whichever lands second rebases and reruns the full plan ("Run it all now").
+
+### Pull request description changes
+
+Replace the "Tests and evidence" bullets in the draft above with these; the rest stands. Also change the `What and why` sentence on `SRI_BLOCKING_FROM` to: "This extends the existing script-integrity gate, so the same `SRI_BLOCKING_FROM = "2026-11-26"` applies; that date has passed, so the check is blocking."
+
+- Rebased onto `rebuild/dotnet-platform` `6e2857b` (GAP-05, #82); the only conflict was `docs/deferred-items.md`, resolved by keeping GAP-05's D-001 and removing D-002 and D-003. Head `fc60fc0`.
+- Red, base code with the new tests on the new base: `npx vitest run test/output.test.ts`, exit 1, `Tests 5 failed | 33 passed (38)`; test 7 fails with `RangeError: Maximum call stack size exceeded`.
+- `npx vitest run test/output.test.ts`: exit 0, `Tests 38 passed (38)` (tester; re-run by the tech lead on `fc60fc0`).
+- Full suite `npm test` with port 4284 free: exit 0, 492 passed, 1 skipped. The tester's run hit EADDRINUSE on 4284 from another local process in `screenshot-parity-browser.test.ts` only, a file this change does not touch; CI decides.
+- `CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg npm run build`: exit 0, `Script integrity: every external script carries a sha384 integrity and crossorigin (blocking).`
+- `npm run check:csp`: exit 0. `npm audit --audit-level=high`: exit 0, no high or critical.
+- `out/` identical to `6e2857b` (`diff -r`, exit 0).
+- Depth: 5000 levels 359 ms, 20000 levels 3875 ms, 60 s test timeout. The tester ran 21 probes in round 1.
+- NOT RUN locally: Playwright e2e, .NET suites (no .NET change), Semgrep and gitleaks (CI jobs).
+- CI run ids on the final head: _to be added_.
+
+Verdict: APPROVED

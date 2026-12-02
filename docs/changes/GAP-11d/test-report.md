@@ -92,3 +92,55 @@ None at Blocker, Major or Minor.
 | npm test, build, check:csp, audit pass | Verified | full suite 487/488 on a quiet machine; the rest exit 0 |
 
 Verdict: APPROVED
+
+## Round 2
+
+Commit tested: `fc60fc0` (rebased onto `origin/rebuild/dotnet-platform` `6e2857b`; red `106fae1`, fix `38fae7f`), on a detached worktree `D:\work\DigitalHub\dh-platform-claude-test` (removed after). Base `out/` from a detached `6e2857b` worktree `D:\work\DigitalHub\dh-platform-gap-11d-base2` (removed after). Commands from `website/`. `npm ci` exit 0 in both.
+
+### Rebase checks
+
+| Check | Command | Exit | Result |
+| --- | --- | --- | --- |
+| deferred-items resolution | `git diff 6e2857b fc60fc0 -- docs/deferred-items.md` | 0 | Only D-002 and D-003 removed (34 deletions); D-001 (GAP-05, screenshot comparison) unchanged; no other D- ids added, no collision |
+| Base commits on the changed files | `git log --oneline 3b31f96..6e2857b -- website/scripts/check-output.ts website/test/output.test.ts` | 0 | empty |
+| Merge base | `git merge-base fc60fc0 6e2857b` | 0 | `6e2857b` |
+| Diff scope under website/ | `git diff --stat 6e2857b fc60fc0 -- website` | 0 | only `scripts/check-output.ts`, `test/output.test.ts` |
+
+### Red test was red (new base)
+
+`git checkout 106fae1 -- scripts/check-output.ts test/output.test.ts` (check-output.ts identical to `6e2857b`), `npx vitest run test/output.test.ts`: exit 1, `Tests 5 failed | 33 passed (38)`. Failing: tests 1-4 (`AssertionError: expected [] to deeply equal [ Array(1) ]`) and test 7 (`RangeError: Maximum call stack size exceeded`). Tests 5, 6, 8 pass. Restored to `fc60fc0`; `git status` clean.
+
+### Head
+
+| Check | Command | Exit | Result |
+| --- | --- | --- | --- |
+| Unit | `npx vitest run test/output.test.ts` | 0 | `Tests 38 passed (38)` |
+| Full suite | `npm test` | 1 | `24 passed`, 1 failed file: `test/screenshot-parity-browser.test.ts`, every failure `Error: listen EADDRINUSE: address already in use 127.0.0.1:4284`. See note |
+| Browser suite on base `6e2857b` | `npx vitest run test/screenshot-parity-browser.test.ts` | 0 | `Tests 30 passed | 1 skipped (31)` (in a window when 4284 was free) |
+| Browser suite on head, 5 more tries | same | 1 | 10-29 failures each, all EADDRINUSE 127.0.0.1:4284 (held by PID 11204, not started by the tester) |
+| Snapshot build | `CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg npm run build` | 0 | `Script integrity: every external script carries a sha384 integrity and crossorigin (blocking).` (2026-12-02, past SRI_BLOCKING_FROM 2026-11-26) |
+| CSP | `npm run check:csp` | 0 | report-only console notes only, as on base |
+| Audit | `npm audit --audit-level=high` | 0 | 1 moderate, no high/critical |
+| Output parity | `diff -r` of head `out/` vs `6e2857b` `out/` | 0 | identical |
+
+Note on the browser suite: the failures come from another process on port 4284 (a concurrent agent; the GAP-11b test worktree was active). The change does not touch this suite or anything it loads (diff scope above), and the same file passed on base when the port was free. Not a finding; CI job `website` in `ci.yml` runs `npm test` on a clean runner.
+
+NOT RUN: e2e (left to CI per the coordinator); Semgrep and gitleaks not installed (covered by `security.yml` jobs `semgrep` and `gitleaks-pr`). No routes changed, so no role or host matrix.
+
+### Findings
+
+None.
+
+### Coverage rows verified
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| SVG `href`/`xlink:href` external reported | Verified | red tests 1-2 fail on new base, pass on head |
+| SVG script reported even with integrity | Verified | red test 3 |
+| href preferred over xlink:href | Verified | red test 4 |
+| Iterative walk, depth | Verified | red test 7 RangeError on new base, passes on head |
+| Build passes with the check blocking | Verified | snapshot build exit 0, `(blocking)` |
+| Output unchanged | Verified | `diff -r` exit 0 vs `6e2857b` |
+| D-002, D-003 removed; D-001 kept | Verified | diff of docs/deferred-items.md |
+
+Verdict: APPROVED
