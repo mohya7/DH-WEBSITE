@@ -368,4 +368,153 @@ Both detached worktrees (`...-iso-5-test`, `...-iso-5-red`) were removed with
 Merge conditions M-a to M-g (plan 5.3, with C-7's M-f) are **Pending CI**. I quote no run ids
 because the branch is not pushed.
 
-Verdict: CHANGES NEEDED
+Round 1 result: CHANGES NEEDED (F-1, Major). Superseded by Round 2 below.
+
+## Round 2
+
+- **Commit tested:** `33d8f0f2c9285eec0093adcde87abb1d7e635602` (head of `change/ISO-5`), on
+  base `77d1654`. **Red commit:** `8222eb7`. **Fix:** `d42d2ba`.
+- **What changed since `22c1817`** (`git diff --stat 22c1817..33d8f0f`):
+  - `DeploymentSettings.cs`, `DeploymentSettingsTests.cs` and `docs/security-deployment.md`;
+  - the records: `implementation.md` section 11, and this report committed as `606b1a3`
+    (byte-identical to my Round 1 file, checked with `diff -q`).
+- `d42d2ba..33d8f0f` touches only `implementation.md`, so the code tested at the head is
+  `d42d2ba`'s.
+- `git diff --quiet 22c1817 33d8f0f -- website studio .github packages`: exit 0, unchanged.
+- **Checkouts:** detached worktrees `D:\work\DigitalHub\dh-platform-claude-iso-5-test`
+  (`33d8f0f`) and `...-iso-5-red` (`8222eb7`). Both were removed at the end, with no process of
+  mine left and ports 4296 to 4298 free.
+- No database written, nothing committed or pushed, no source edited.
+- **L0:** `iso5-l0.sh` printed `L0: CLEAR` before every build, test and probe run in this round.
+  Each command was gated on it.
+
+### R2-1. Red at `8222eb7`, green at the head
+
+| Run | Command (in `api/`) | Exit | Result |
+|---|---|---|---|
+| Build, red | `dotnet build DigitalHub.slnx -c Release -nodeReuse:false` | 0 | `13 Warning(s)`, `0 Error(s)` |
+| Red | `dotnet test tests/DigitalHub.PublicApi.Tests/DigitalHub.PublicApi.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~DeploymentSettingsTests"` | 1 | `Failed!  - Failed: 17, Passed: 24, Skipped: 0, Total: 41`. Failed: D2 `forms.test.invalid `, `[0:0:0:0:0:0:0:0]`, `forms.test.invalid; other.test.invalid`, `[::]`, `forms.test.invalid;[::]`, `::`, ` forms.test.invalid`, `forms.test.invalid;0.0.0.0`, `0.0.0.0`; D5 `forms.test.invalid;[::]`, `0.0.0.0`, `[::]`; D4 `0x7f.0.0.1`, `127.1`, `010.0.0.1`, `::FFFF:127.0.0.1`, `0:0:0:0:0:0:0:1`. Reasons, counted: `Assert.Throws() Failure: No exception was thrown` × 14 and `Assert.ThrowsAny() Failure: No exception was thrown` × 3. That is the right reason for every case. As the developer says, D4 `10` passes on red because Round 1's check already refused it |
+| Build, head | same | 0 | `13 Warning(s)`, `0 Error(s)`, equal to the baseline |
+| Green | same | 0 | `Passed!  - Failed: 0, Passed: 41, Skipped: 0, Total: 41` |
+
+The CI public API total should be 153 + 41 = **194**, as `implementation.md` section 11 says.
+
+### R2-2. F-1 to F-3 reproduced against the built public API (Production)
+
+Harness: `...\scratchpad\tst-probes\api-env-probe-r2.sh`, the Round 1 harness with its fixed
+process stop, on port 4296.
+
+- **Environment:** `env -i`, `ASPNETCORE_ENVIRONMENT=Production`, and a connection string
+  naming `ISO5_Tester_NeverOpened`. Startup opens no connection.
+- **For an API that starts:** `GET /x` and `POST /api/v1/public/x` with `Host:
+  forms.test.invalid`, then `GET /x` with `Host: other.test.invalid`.
+- **Output:** `...\tst-probes\api-env-probe-r2.out`.
+
+**`AllowedHosts`**, with `KnownProxies__0=127.0.0.1`:
+
+| Entry | Result |
+|---|---|
+| `0.0.0.0`, `[::]`, `forms.test.invalid;[::]` (the F-1 cases) | **REFUSED**: `AllowedHosts must list exact hosts: "0.0.0.0", "[::]" and other unspecified addresses allow every host.` |
+| `::`, `[0:0:0:0:0:0:0:0]`, `0`, `0.0`, `00.0.0.0`, `0x0.0.0.0`, `[::0]`, `[0::0]` | REFUSED (same message) |
+| With ports: `[::]:443`, `0.0.0.0:80`, `[::]:`, `0.0.0.0:` | REFUSED (same message) |
+| `*:443` | REFUSED: `no blank entry and no "*"` |
+| `[::]/0`, `[::%eth0]`, full-width `０.０.０.０` (IDN-folded to `0.0.0.0`) | REFUSED (any-host message) |
+| `[::%1]`, `::%1`, `[::ffff:0.0.0.0]`, `::ffff:0.0.0.0`, `[::FFFF:0.0.0.0]`, `0.0.0.0.`, `%5B::%5D`, `[fe80::1%1]` | **Started, but not any-host.** `Host: other.test.invalid` → **400**, and `forms.test.invalid` → 400 too. Each is read as one literal host that no request carries, so the API refuses every request. See R2-F1 |
+| `forms.test.invalid:443` | Started; `forms.test.invalid` → 400, `other.test.invalid` → 400. See R2-F1 |
+| Canonical: `forms.test.invalid` and mixed-case `FORMS.Test.Invalid` | Started; `forms.test.invalid` → 404 (accepted), `other.test.invalid` → 400 |
+| Canonical: `127.0.0.1`, `[::1]` | Started; foreign Host → 400 |
+
+**No spelling I tried made the API accept a foreign Host.** F-1 is fixed. The coordinator asked
+that every any-host spelling refuse to start:
+
+- `::`, `[0:0:0:0:0:0:0:0]`, `0`, every port form, `*:443` and the IPv6 zone form `[::%eth0]`
+  refuse.
+- The zone forms `[::%1]` and `::%1` start, but the framework does not read them as any-host
+  (foreign Host → 400). So they are not a bypass; they are part of R2-F1.
+
+**`KnownProxies`**, with `AllowedHosts=forms.test.invalid` (F-2):
+
+| Entry | Result |
+|---|---|
+| `127.1`, `010.0.0.1`, `0x7f.0.0.1`, `10`, `127.000.000.001`, `::FFFF:127.0.0.1`, `0:0:0:0:0:0:0:1` | **REFUSED**: `ForwardedHeaders:KnownProxies has an entry that is not an IP address. ...` |
+| ` 127.0.0.1`, `127.0.0.1 ` | REFUSED (same message) |
+| Canonical: `127.0.0.1`, `10.0.0.5`, `::1`, `2001:db8::1`, `fe80::1%1` | Started; `forms.test.invalid` → 404, `other.test.invalid` → 400 |
+
+F-2 is fixed. `fe80::1%1` is accepted because it is .NET's canonical form of a scoped
+link-local address.
+
+**Spaces** (F-3):
+
+- ` forms.test.invalid`, `forms.test.invalid `, `forms.test.invalid; other.test.invalid` and a
+  leading tab are all **REFUSED**: `AllowedHosts must list exact hosts with no spaces around an
+  entry.`
+- F-3 is fixed.
+
+**Environments:**
+
+- Unset with nothing set: REFUSED (`AllowedHosts is not configured`).
+- `Prod` with nothing set: REFUSED.
+- Unset with canonical values: started; `forms.test.invalid` → 404, `other.test.invalid` → 400.
+
+Messages still name the key, never the value.
+
+### R2-3. Website, Studio and the generated `web.config` are unchanged
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| Files | `git diff --quiet 22c1817 33d8f0f -- website studio .github packages` | 0 | Unchanged since Round 1 |
+| Install | `npm ci` in `website/`, `studio/` | 0, 0 | — |
+| Website typecheck | `npm run typecheck` | 0 | — |
+| Website W and S | `npx vitest run test/web-config.test.ts test/public-forms-api.test.ts test/public-forms-proxy.test.ts` | 0 | `Tests  23 passed (23)`, as in Round 1 |
+| Rendered rule | `npx tsx -e '...renderWebConfig([], {publicFormsApi:"http://127.0.0.1:4298"})'`, then `grep` | 0 | `url="http` count 1; line 21 `<match url="^api/v1/public/([a-z]+)$" ignoreCase="false" />`, line 22 `<action type="Rewrite" url="http://127.0.0.1:4298/api/v1/public/{R:1}" appendQueryString="true" />`, line 76 `<location path="api/v1/public">`. Same lines as Round 1's build |
+| Studio | `npx tsc -b`; `npm test` | 0; 0 | `Tests  124 passed (124)`, as in Round 1 |
+| Audits | `npm audit --audit-level=high` in `studio/`, `website/` | 0, 0 | `found 0 vulnerabilities` each |
+
+I did not repeat the website build, the browser suites, `compare:sections` or the full Vitest
+run. No file they read changed (first row). Their Round 1 results stand for this head.
+
+### R2-4. Security, this round
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| Semgrep 1.180.0 | `RUNNER_TEMP=... sh .github/security/run-semgrep.sh` | 0 | `semgrep: 1 finding(s) at the gate's level; 1 known, 0 new.` 0 results and 0 parse errors in `DeploymentSettings*` |
+| Secrets in the Round 2 diff | `git diff 22c1817..33d8f0f -- . ':!docs/changes' \| grep -E "^\+" \| grep -iE "password\|secret\|token\|Basic ..."` | 1 (no match) | No secret-like line |
+| gitleaks, actionlint | — | — | **NOT RUN**: not installed. Covered by the Security and Workflow lint workflows (M-e) |
+| Full API suites; end-to-end E-1 to E-4 | — | — | **NOT RUN** (C-4: they write `DigitalHubContent_Test` and `DigitalHubContent_E2e`). Covered by the CI `api` job (M-b, public total 194) and `studio` job (M-a, `tests="38"`) |
+
+`docs/security-deployment.md` now names the refused forms (blank, spaces, `*`, `0.0.0.0`,
+`[::]`, other unspecified addresses) and the canonical proxy forms. That matches the behaviour
+above.
+
+### Round 2 findings
+
+**R2-F1. Minor. Some malformed `AllowedHosts` entries still pass the check, then the API refuses
+every request.** This is the same fail-closed class as Round 1's F-3, not a bypass.
+
+- **Steps:** as Round 1 F-1, with `AllowedHosts=forms.test.invalid:443`. Repeat with `0.0.0.0.`,
+  `[::%1]`, `::ffff:0.0.0.0` and `%5B::%5D`.
+- **Expected:** refused at startup with a message, like spaced entries and `[::%eth0]` now are.
+  For the port form, the framework's own guidance is that `AllowedHosts` entries carry no port.
+- **Actual:** the API starts, and every request, including `Host: forms.test.invalid`, gets 400.
+  Nothing is let through. A deploy typo of this kind shows up as an outage, not as a startup
+  message.
+- **Weight:** fail-closed, and no security impact. The deploy checklist (ISO-6) would catch it
+  on the first request. It does not block.
+
+**Observations carried from Round 1:** O-a, O-b and O-c are unchanged, and the developer
+recorded them in `implementation.md` section 11. No new observation.
+
+### Coverage rows verified this round
+
+| Item | Status | Evidence |
+|---|---|---|
+| `AllowedHosts` and `KnownProxies` required outside Development and Testing, with no default, no `*` and no other any-host form; canonical proxy addresses | **Verified** | D tests 17 red on `8222eb7` (no exception thrown), 41 of 41 green at the head; R2-2: every any-host spelling either refuses or answers a foreign Host with 400; non-canonical proxies refused; canonical values start |
+| The generated `web.config` has exactly one proxy rule | Verified, unchanged | R2-3 render; no website file changed |
+| Nothing else is proxied; no route to the admin API; no encoded path escapes | Verified in Round 1, unchanged | No website or tool file changed since Round 1 |
+| Website, Studio and browser results | Unchanged from Round 1 | R2-3 |
+| Contact, apply and routing browser tests; full API suites | Pending CI (M-a, M-b) | Public API total expected 194; e2e `tests="38"` |
+
+Every planned local check passes, and no Blocker or Major is open. R2-F1 is Minor. Merge
+conditions M-a to M-g remain **Pending CI**, for gate 2 to hold as its conditions.
+
+Verdict: APPROVED
