@@ -8,10 +8,12 @@ Next.js App Router, static export, TypeScript. Built in Phase C
 ```bash
 cd website
 npm ci
-CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg npm run build
+CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg \
+  PUBLIC_FORMS_API_URL=http://127.0.0.1:5098 npm run build
 CONTENT_SOURCE=api CONTENT_API_URL=http://localhost:5097 \
   CONTENT_BUILD_TOKEN=<Build:Token> \
-  PUBLIC_SITE_URL=https://digitalhub.com.eg npm run build
+  PUBLIC_SITE_URL=https://digitalhub.com.eg \
+  PUBLIC_FORMS_API_URL=http://127.0.0.1:5098 npm run build
 ```
 
 The output is `out/`. There is no default source: with `CONTENT_SOURCE` unset,
@@ -24,6 +26,14 @@ not an origin. Set `EXPECTED_PUBLIC_ORIGIN` in production (for this site,
 Leave it unset in CI. On Windows PowerShell, set the variables with
 `$env:CONTENT_SOURCE = "snapshot"`.
 
+`PUBLIC_FORMS_API_URL` is required too (ISO-5, ADR 0001 point 6). It is the
+public forms API origin that the generated `web.config` proxies
+`/api/v1/public/<word>` to; nothing else is proxied. It must be an absolute
+`http` or `https` origin with a host, and no user, path, query or fragment, and
+it must not be the `PUBLIC_SITE_URL` origin. The build stops at the `webconfig`
+step without it. CI and the end-to-end harness use `http://127.0.0.1:5098`; the
+deployed value is set at deploy (`docs/security-deployment.md`).
+
 `npm run build` runs eight steps, and any of them can stop the build:
 
 | Step | What it does |
@@ -34,7 +44,7 @@ Leave it unset in CI. On Windows PowerShell, set the variables with
 | `next build` | Renders every page from `.content/` |
 | `strip:runtime` | Removes Next's client runtime from every page: the site ships static HTML plus the ported scripts |
 | `seo` | Writes `sitemap.xml`, `robots.txt`, and `llms.txt` from the published content and `PUBLIC_SITE_URL` |
-| `webconfig` | Writes `out/web.config` from the redirects in the prepared content |
+| `webconfig` | Writes `out/web.config` from the redirects in the prepared content, with the one proxy rule to `PUBLIC_FORMS_API_URL` |
 | `check:output` | Checks `out/`, including that `web.config`, and prints the page count and every route |
 
 `npm run dev` runs the first three steps, then `next dev`. The dev server still runs Next's client runtime, which can undo the ported scripts' changes; check their behaviour against `out/` from `npm run build`.
@@ -146,7 +156,9 @@ npm run compare:sections
 ```
 
 `WEBSITE_TEST_PORT` controls both Playwright and `tools/serve-built.mjs` (default
-4177). `SECTION_COMPARE_PORT` controls both comparison entry points (default
+4177). `serve-built.mjs` forwards `/api/v1/public/<word>` through the one rule in
+`out/web.config` (`tools/public-forms-proxy.mjs`), to a loopback target only; with
+nothing listening there it answers 502, and the browser tests mock those routes. `SECTION_COMPARE_PORT` controls both comparison entry points (default
 4190). `PARITY_API_PORT` controls the snapshot API (legacy default 5097); use
 4197 for the Section 5 task's 41xx rule. Servers never reuse an occupied port.
 
@@ -197,7 +209,8 @@ Every verification of a website change uses it.
 
 ```bash
 cd website
-PUBLIC_SITE_URL=https://digitalhub.com.eg CONTENT_SOURCE=snapshot npm run build
+PUBLIC_SITE_URL=https://digitalhub.com.eg PUBLIC_FORMS_API_URL=http://127.0.0.1:5098 \
+  CONTENT_SOURCE=snapshot npm run build
 node tools/section-compare/server.mjs
 ```
 

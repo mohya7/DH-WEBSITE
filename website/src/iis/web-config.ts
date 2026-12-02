@@ -1,9 +1,20 @@
 /*
  * The IIS web.config for the static export, generated at build (Phase C, Section 8).
  *
- * It is configuration for the site IIS serves from out/. It does not proxy
- * anywhere. The site is fully static and needs no Node routing. Routing to the
- * Content API is Phase D.
+ * It is configuration for the site IIS serves from out/. The site is fully
+ * static and needs no Node routing.
+ *
+ * One proxy rule (ISO-5, ADR 0001 point 6). The website's web.config proxies
+ * /api/v1/public/<word> to the public forms API and nothing else; there is no
+ * route to the admin API. The rule is first, with stopProcessing, so no redirect
+ * row can take a form path. Its capture is lower-case letters only, so no
+ * encoding can turn it into another upstream path. The API's address comes from
+ * PUBLIC_FORMS_API_URL (public-forms-api.ts) and is checked again here. Under
+ * /api/v1/public the API's own answers pass through (PassThrough), double
+ * escaping is refused, a request body may reach twice the API's CV limit so the
+ * API answers its own 413 page, and the answer is not cached. Every other
+ * action in this file is a site-relative rewrite, a same-site redirect or a
+ * custom response.
  *
  * Clean URLs. Pages are exported as path.html (the home page as index.html).
  * A request is rewritten to that file when the file exists, even if the same
@@ -67,9 +78,45 @@ const tagManagerScript = "https://www.googletagmanager.com";
 const tagManagerImg = "https://www.googletagmanager.com https://*.google-analytics.com";
 const tagManagerConnect = "https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com";
 
-/** Whether the site loads Tag Manager, which widens the policy. */
 export interface WebConfigOptions {
+  /** Whether the site loads Tag Manager, which widens the policy. */
   tagManager?: boolean;
+  /** The public forms API origin the one proxy rule forwards to (PUBLIC_FORMS_API_URL). Required. */
+  publicFormsApi: string;
+}
+
+/**
+ * The address the ADM-02 content check renders with. That check keeps only the
+ * redirect errors and throws the XML away, so the address is never served.
+ */
+export const redirectCheckPublicFormsApi = "http://127.0.0.1";
+
+/** Twice CvFile.BodyLimit (5,308,416 bytes): a larger CV body still reaches the API, which answers its own 413 page. */
+export const publicFormsMaxRequestBytes = 2 * (5 * 1024 * 1024 + 64 * 1024);
+
+const publicFormsHow = "Set PUBLIC_FORMS_API_URL to the public forms API origin, for example http://127.0.0.1:5098.";
+
+/**
+ * The public forms API origin, checked: an absolute http(s) URL with a host, no
+ * user or password, no path but "/", no query and no fragment. Returns the origin.
+ */
+export function publicFormsApiOrigin(value: string | undefined): string {
+  const raw = value?.trim() ?? "";
+  if (!raw) throw new WebConfigError(`PUBLIC_FORMS_API_URL is not set. ${publicFormsHow}`);
+  if (raw.startsWith("//")) throw new WebConfigError(`PUBLIC_FORMS_API_URL must be an absolute http(s) URL. ${publicFormsHow}`);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new WebConfigError(`PUBLIC_FORMS_API_URL is not a valid URL. ${publicFormsHow}`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new WebConfigError(`PUBLIC_FORMS_API_URL must be http or https. ${publicFormsHow}`);
+  if (!url.hostname) throw new WebConfigError(`PUBLIC_FORMS_API_URL must name a host. ${publicFormsHow}`);
+  if (url.username || url.password) throw new WebConfigError(`PUBLIC_FORMS_API_URL must not contain a username or password. ${publicFormsHow}`);
+  if (url.pathname !== "/" && url.pathname !== "") throw new WebConfigError(`PUBLIC_FORMS_API_URL must be an origin, with no path. ${publicFormsHow}`);
+  if (url.search || raw.includes("?")) throw new WebConfigError(`PUBLIC_FORMS_API_URL must not contain a query string. ${publicFormsHow}`);
+  if (url.hash || raw.includes("#")) throw new WebConfigError(`PUBLIC_FORMS_API_URL must not contain a fragment. ${publicFormsHow}`);
+  return url.origin;
 }
 
 function policy(style: string, tagManager: boolean): string {
@@ -172,6 +219,39 @@ const cleanUrls = `        <rule name="Clean URLs" stopProcessing="true">
           <action type="CustomResponse" statusCode="404" statusReason="Not Found" statusDescription="Not Found" />
         </rule>`;
 
+/** The one outbound rule. First in <rules>; the capture is lower-case letters only. */
+function publicFormsRule(origin: string): string {
+  return `        <rule name="Public forms API" stopProcessing="true">
+          <match url="^api/v1/public/([a-z]+)$" ignoreCase="false" />
+          <action type="Rewrite" url="${xml(origin)}/api/v1/public/{R:1}" appendQueryString="true" />
+        </rule>`;
+}
+
+/**
+ * Settings for the proxied path only. The three security headers are removed
+ * because the API sends its own; Cache-Control is replaced so no form answer is
+ * cached. HSTS and the report-only policy stay inherited.
+ */
+const publicFormsLocation = `  <location path="api/v1/public">
+    <system.webServer>
+      <security>
+        <requestFiltering allowDoubleEscaping="false">
+          <requestLimits maxAllowedContentLength="${publicFormsMaxRequestBytes}" />
+        </requestFiltering>
+      </security>
+      <httpErrors existingResponse="PassThrough" />
+      <httpProtocol>
+        <customHeaders>
+          <remove name="X-Content-Type-Options" />
+          <remove name="Referrer-Policy" />
+          <remove name="X-Frame-Options" />
+          <remove name="Cache-Control" />
+          <add name="Cache-Control" value="no-store" />
+        </customHeaders>
+      </httpProtocol>
+    </system.webServer>
+  </location>`;
+
 function cacheLocation(urlPath: string): string {
   return `  <location path="${urlPath}">
     <system.webServer>
@@ -182,12 +262,13 @@ ${customHeaders([["Cache-Control", designCacheControl]], "        ")}
   </location>`;
 }
 
-/** The web.config for these redirects. Throws if a path cannot be expressed as a safe rule. */
-export function renderWebConfig(redirects: readonly Redirect[], options: WebConfigOptions = {}): string {
+/** The web.config for these redirects. Throws if a path or the public forms API address cannot be expressed as a safe rule. */
+export function renderWebConfig(redirects: readonly Redirect[], options: WebConfigOptions): string {
   const sitePolicy = options.tagManager ? tagManagerContentSecurityPolicy : contentSecurityPolicy;
   const homePolicy = options.tagManager ? tagManagerHomeContentSecurityPolicy : homeContentSecurityPolicy;
+  const formsRule = publicFormsRule(publicFormsApiOrigin(options.publicFormsApi));
   const redirectsXml = redirectRules(redirects);
-  const rules = redirectsXml === "" ? cleanUrls : `${redirectsXml}\n${cleanUrls}`;
+  const rules = [formsRule, redirectsXml, cleanUrls].filter((part) => part !== "").join("\n");
   return `<?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <system.webServer>
@@ -232,6 +313,7 @@ ${rules}
 ${customHeaders(securityHeaders(sitePolicy), "      ")}
     </httpProtocol>
   </system.webServer>
+${publicFormsLocation}
 ${cacheLocation("design")}
 ${cacheLocation("media")}
   <location path="index.html">

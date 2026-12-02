@@ -197,14 +197,10 @@ because an audit row would have to name the person.
 published vacancy. `admin` creates HR users the same way as any other user.
 Counts are not visible to `admin` or `editor`.
 
-The public form posts to `/api/v1/public/apply` on the website's origin. Phase D
-must route `/api/v1/public/*` to this API the same way the Studio routes
-`/api/...`. The proxy in front of the API must allow a request body of 5 MB plus
-64 KB; a smaller limit refuses a valid CV before the API reads it.
-
-`ForwardedHeaders:KnownProxies` must list the proxy that terminates the
-connection. If it is empty, every candidate behind IIS is seen as one address
-and they share a single IP bucket of 10 applications an hour.
+The public form posts to `/api/v1/public/apply` on the website's origin. The
+website's `web.config` proxies it to the public forms API, and the request body
+limit, `AllowedHosts` and `ForwardedHeaders:KnownProxies` must be set for it: see
+"Public forms API: the website proxy and its required settings" below.
 
 `Email:TimeoutSeconds` defaults to 15 and is clamped between 1 and 120. A mail
 server that accepts the connection and never answers returns the friendly page
@@ -213,3 +209,74 @@ within that time instead of holding the request.
 A CV is checked for a PDF or Word signature and a size limit only. Macro-enabled
 Word files and nested archives are accepted by design. HR's mail scanner must
 treat the attachment as untrusted.
+
+## Public forms API: the website proxy and its required settings
+
+ISO-5 (ADR 0001, point 6). The website's generated `web.config` has exactly one
+proxy rule, first in `<rules>`: `^api/v1/public/([a-z]+)$` is rewritten to
+`<PUBLIC_FORMS_API_URL>/api/v1/public/{R:1}`. Nothing else on the website's domain
+is proxied, and there is no route to the admin API. The capture is lower-case
+letters only, so no encoded `/`, ``, `?`, `#`, `%` or dot segment can change the
+upstream path.
+
+On the web server (Phase D, checked by ISO-6):
+
+- **Install ARR and URL Rewrite**, and turn the proxy on at server level
+  (Application Request Routing, Server Proxy Settings, Enable proxy). Without it
+  the rule cannot forward.
+- **`PUBLIC_FORMS_API_URL`**, a build setting, is the public forms API origin the
+  rule forwards to: an absolute `http` or `https` origin with no user, path, query
+  or fragment, and not the website's own origin. The build stops without it. Bind
+  the public forms API site to loopback or a private address, so it is reached
+  only through this rule.
+- **Set `preserveHostHeader` explicitly** in the ARR settings. With it on, the API
+  receives the website's host; with it off, the host in `PUBLIC_FORMS_API_URL`.
+  `AllowedHosts` below must be that host.
+- **`useOriginalURLEncoding` and `allowDoubleEscaping`: verify.** The location
+  block for `api/v1/public` writes `allowDoubleEscaping="false"`. Check on the
+  server that IIS matches the rule as configured and refuses double escaping; the
+  narrow capture is the protection either way, and this is not claimed without IIS.
+- **Request size.** The same block sets `maxAllowedContentLength` to 10,616,832
+  bytes, twice the API's CV limit (`CvFile.BodyLimit`, 5,308,416 bytes), so a CV
+  body over the limit still reaches the API and gets its own 413 page.
+  *Residual:* a body over 10 MiB is refused by IIS (404.13) before ARR, and the
+  visitor sees the website's 404 page (follow-up F-ISO5-1). An early 413 while ARR
+  is still uploading may reset the connection; check it at Phase D.
+- **Answers pass through.** `httpErrors existingResponse="PassThrough"` keeps the
+  API's own 400, 404, 413, 429 and 503 bodies. `Cache-Control` is `no-store`, and
+  the site's `X-Content-Type-Options`, `Referrer-Policy` and `X-Frame-Options` are
+  removed on this path because the API sends its own.
+- **Phase D checks for headers and cookies.** Errors that IIS or ARR generate on
+  this path (502.3, 404.13) carry none of those three headers. ARR forwards the
+  website's cookies to the public API, which ignores them; stripping `Cookie` needs
+  `allowedServerVariables` at server level and goes with the ARR setup.
+
+On the public forms API site, both of these are **must-set**. Outside the
+`Development` and `Testing` environments the API refuses to start without them
+(`DeploymentSettings`, ISO-5). There is no default and no `*`; an unset
+environment is `Production` and is strict.
+
+- **`AllowedHosts`**: the exact host the API receives behind ARR, `;`-separated if
+  there is more than one. That is the website's domain (decision D1) if ARR keeps
+  `Host`. Refused at startup: a blank entry, spaces around an entry, any `*`, and
+  `0.0.0.0`, `[::]` or any other unspecified address. ASP.NET Core host filtering
+  reads `*`, `[::]` and `0.0.0.0` as "any host", so none of them can be used to
+  get around the check.
+- **`ForwardedHeaders__KnownProxies__0..n`**: the address ARR connects to the API
+  from, written in canonical form: dotted-quad IPv4 such as `10.0.0.5`, or IPv6 as
+  .NET prints it, lower case and compressed, such as `::1`. Shorthand (`127.1`),
+  hexadecimal (`0x7f.0.0.1`) and zero-padded (`010.0.0.1`, which .NET reads as
+  `8.0.0.1`) entries, ranges and anything else that is not such an address stop
+  the API.
+
+What goes wrong otherwise:
+
+- A missing value stops the API at startup, and the message names the key.
+- An empty proxy list would put every visitor in one rate-limit bucket (10 contact
+  messages and 10 applications an hour for everyone), so it is refused.
+- A proxy list that is too wide lets a forged `X-Forwarded-For` get around the
+  contact and apply limits. List only the proxy's own address.
+
+The real values of `PUBLIC_FORMS_API_URL`, `AllowedHosts` and `KnownProxies` are
+entered in the Phase D deploy checklist (ISO-6), once D1 and the server layout are
+decided. Nothing in the repository holds them.

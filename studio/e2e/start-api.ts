@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
-import { assertSafeCatalog, e2eCatalog, e2eEnv } from "./env.ts";
+import { assertSafeCatalog, e2eCatalog, e2eEnv, publicApiProject } from "./env.ts";
 
 let stage = "catalog validation";
 async function startApi() {
@@ -43,6 +43,10 @@ CREATE DATABASE [${e2eCatalog}];
        run below, so the executable is produced exactly once. */
     stage = "Release build";
     execFileSync("dotnet", ["build", env.apiProject, "-c", "Release"], { cwd: apiRoot, stdio: "pipe", env: processEnv });
+    /* ISO-5: the public forms API, into the same artifacts folder. start-public-api.ts
+       runs it with --no-build once this server is up, so it is built exactly once. */
+    stage = "public API Release build";
+    execFileSync("dotnet", ["build", publicApiProject, "-c", "Release"], { cwd: apiRoot, stdio: "pipe", env: processEnv });
     stage = "Release migrations";
     execFileSync(
       "dotnet",
@@ -72,6 +76,23 @@ IF NOT EXISTS (
     WHERE r.name = N'db_datawriter' AND m.name = N'${escapeSql(env.loginName)}')
     ALTER ROLE db_datawriter ADD MEMBER [${escapeIdent(env.loginName)}];
 DENY UPDATE, DELETE ON dbo.audit_log TO [${escapeIdent(env.loginName)}];
+`);
+
+  /* ISO-5 (ISO-3 hand-off): the public forms API's user and its one role, as in
+     docs/security-deployment.md. The role and its four grants come from the
+     AddPublicFormsRole migration above; the server login dh_public_forms is created
+     outside this script (the CI login step, or the owner locally). */
+  stage = "public forms grants";
+  runSql(env, e2eCatalog, `
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'dh_public_forms')
+    CREATE USER [dh_public_forms] FOR LOGIN [dh_public_forms];
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.database_role_members rm
+    JOIN sys.database_principals r ON rm.role_principal_id = r.principal_id
+    JOIN sys.database_principals m ON rm.member_principal_id = m.principal_id
+    WHERE r.name = N'dh_public_forms_role' AND m.name = N'dh_public_forms')
+    ALTER ROLE [dh_public_forms_role] ADD MEMBER [dh_public_forms];
 `);
   // Only this webServer process resets the database. Playwright workers reload
   // the config, so it must never import or execute this script.

@@ -185,7 +185,7 @@ public sealed class PublicContactFactory : PublicApiFactory
 }
 
 /// <summary>
-/// The production default: <c>ForwardedHeaders:KnownProxies</c> is empty, so a
+/// The Testing and Development behaviour: <c>ForwardedHeaders:KnownProxies</c> is empty, so a
 /// forged <c>X-Forwarded-For</c> must not change the address the rate limiter uses.
 /// </summary>
 [Collection("PublicFormsSql")]

@@ -28,8 +28,99 @@ export function e2eSiteAddress(configured: string | undefined, studioPort: strin
 
 export const e2eSiteUrl = e2eSiteAddress(process.env.DH_E2E_SITE_URL, e2eStudioPort);
 
+/* ISO-5: the public forms API and the built website it is reached through. The
+   website build's PUBLIC_FORMS_API_URL must be e2ePublicApiOrigin (start-website.ts
+   checks it). */
+export const e2ePublicApiPort = process.env.DH_E2E_PUBLIC_API_PORT ?? "5098";
+export const e2eWebsitePort = process.env.DH_E2E_WEBSITE_PORT ?? "5175";
+export const e2ePublicApiOrigin = `http://127.0.0.1:${e2ePublicApiPort}`;
+export const e2eWebsiteOrigin = `http://127.0.0.1:${e2eWebsitePort}`;
+
 const studioRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(studioRoot, "..");
+const adminApiProject = path.join(repoRoot, "api", "src", "DigitalHub.Api", "DigitalHub.Api.csproj");
+export const publicApiProject = path.join(repoRoot, "api", "src", "DigitalHub.PublicApi", "DigitalHub.PublicApi.csproj");
+export const e2eArtifactsPath = path.join(repoRoot, "artifacts", "e2e");
+
+/**
+ * The public forms API's connection for the end-to-end run (ISO-5, ISO-3 hand-off):
+ * ConnectionStrings__PublicForms in CI, otherwise ConnectionStrings:PublicForms from
+ * the user-secrets store e2eEnv already reads. It is rewritten to DigitalHubContent_E2e,
+ * and refused unless it signs in as the dh_public_forms SQL login: no Windows or
+ * directory sign-in, no other login, no other database. Errors never carry the value.
+ */
+export function publicFormsConnectionString(raw: string | undefined): string {
+  const value = raw?.trim() ?? "";
+  if (!value) throw new Error("ConnectionStrings:PublicForms is not configured (the dh_public_forms login).");
+  if (/(?:^|;)\s*integrated\s+security\s*=\s*(?:true|yes|sspi)\s*(?:;|$)/i.test(value)
+    || /(?:^|;)\s*trusted_connection\s*=/i.test(value)
+    || /(?:^|;)\s*authentication\s*=/i.test(value)) {
+    throw new Error("The public forms API must sign in as the dh_public_forms SQL login, not with Windows or directory authentication.");
+  }
+  // Exactly one user key, in any of SqlClient's spellings, naming dh_public_forms.
+  const users = [...value.matchAll(/(?:^|;)\s*(?:user\s+id|uid|user)\s*=\s*([^;]*)/gi)].map((match) => match[1].trim().toLowerCase());
+  if (users.length !== 1 || users[0] !== "dh_public_forms") {
+    throw new Error("The public forms API must sign in as the dh_public_forms SQL login.");
+  }
+  const connectionString = toE2eCatalog(value);
+  assertSafeCatalog(catalogOf(connectionString));
+  return connectionString;
+}
+
+/** ConnectionStrings__PublicForms in CI; otherwise ConnectionStrings:PublicForms from the user-secrets store. */
+export function readPublicFormsSetting(env: NodeJS.ProcessEnv): string | undefined {
+  return env.ConnectionStrings__PublicForms?.trim() || userSecret(adminApiProject, "ConnectionStrings:PublicForms");
+}
+
+/** What the public API process may inherit from the harness: the system and .NET locations, nothing else. */
+const inherited = [
+  "PATH", "Path", "PATHEXT", "HOME", "USERPROFILE", "TEMP", "TMP", "SystemRoot", "windir", "SystemDrive", "ComSpec",
+  "ProgramData", "ProgramFiles", "APPDATA", "LOCALAPPDATA", "DOTNET_ROOT", "DOTNET_CLI_HOME", "NUGET_PACKAGES",
+];
+
+/**
+ * The public API's whole environment (ISO-5, plan 3.4): an allow-list from the
+ * parent plus the harness's own settings. It runs as Production, so the required
+ * AllowedHosts and ForwardedHeaders:KnownProxies (DeploymentSettings) are used for
+ * real; 127.0.0.1 is this harness's loopback address, not a production value. The
+ * parent's Auth settings, admin connection strings, AllowedHosts and proxies never
+ * reach it.
+ */
+export function publicApiProcessEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
+  const env: Record<string, string> = {};
+  const copied = new Set<string>();
+  for (const name of inherited) {
+    // Windows reads process.env without regard to case: copy PATH or Path once.
+    const value = parent[name];
+    if (value !== undefined && !copied.has(name.toLowerCase())) {
+      env[name] = value;
+      copied.add(name.toLowerCase());
+    }
+  }
+  Object.assign(env, {
+    ASPNETCORE_ENVIRONMENT: "Production",
+    ASPNETCORE_URLS: e2ePublicApiOrigin,
+    ConnectionStrings__PublicForms: publicFormsConnectionString(readPublicFormsSetting(parent)),
+    AllowedHosts: "127.0.0.1",
+    ForwardedHeaders__KnownProxies__0: "127.0.0.1",
+    Contact__PermitLimit: "1000",
+    Email__Host: "",
+    UseArtifactsOutput: "true",
+    ArtifactsPath: e2eArtifactsPath,
+  });
+  assertPublicApiEnv(env);
+  return env;
+}
+
+/** The final check: no Auth setting and no connection string but PublicForms, in any spelling .NET reads. */
+export function assertPublicApiEnv(env: Record<string, string | undefined>): void {
+  for (const key of Object.keys(env)) {
+    if (key === "ConnectionStrings__PublicForms") continue;
+    if (/^(ASPNETCORE_|DOTNET_)?(Auth|ConnectionStrings)(__|:)/i.test(key)) {
+      throw new Error("The public forms API environment holds an Auth setting or another connection string (ADR 0001).");
+    }
+  }
+}
 
 /**
  * The end-to-end configuration.
@@ -105,6 +196,16 @@ function readConnectionString(apiProject: string) {
     return fromEnvironment;
   }
 
+  const fromSecrets = userSecret(apiProject, "ConnectionStrings:Content");
+  if (fromSecrets) {
+    return fromSecrets;
+  }
+
+  throw new Error("ConnectionStrings:Content is not configured.");
+}
+
+/** One value from the API's user-secrets store, or undefined. Nothing is printed. */
+function userSecret(apiProject: string, key: string): string | undefined {
   const output = execFileSync("dotnet", ["user-secrets", "list", "--project", apiProject], {
     encoding: "utf8",
   });
@@ -114,12 +215,12 @@ function readConnectionString(apiProject: string) {
       continue;
     }
 
-    if (line.slice(0, separator) === "ConnectionStrings:Content") {
+    if (line.slice(0, separator) === key) {
       return line.slice(separator + 3).trim();
     }
   }
 
-  throw new Error("ConnectionStrings:Content is not configured.");
+  return undefined;
 }
 
 function toE2eCatalog(connectionString: string) {

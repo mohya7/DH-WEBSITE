@@ -25,6 +25,9 @@ public class PublicApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("ConnectionStrings:PublicForms", _connectionString);
         builder.UseSetting("Apply:IpPermitLimit", "1000");
         builder.UseSetting("Apply:EmailPermitLimit", "1000");
+        // ISO-5: appsettings.json no longer holds AllowedHosts. Set it here, so this suite
+        // does not depend on how the framework treats a missing value.
+        builder.UseSetting("AllowedHosts", "*");
     }
 
     /// <summary>
