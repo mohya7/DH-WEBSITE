@@ -397,4 +397,80 @@ locally (section 6).
 | Existing suites equal the post-F4 baselines | 5.0; review F-4 | Partly done; rest Pending CI | Website browser stats equal (step 9); API build warnings equal (13); full API suites and e2e Pending CI (M-a, M-b) |
 | DEP-1: F4 merged before gate 1; rebased; overlap re-checked | ISO-2 `delivery-approval.md`; O-2, "Run F4 fix now" | Done | `4cb1acc` on the base; section 2 |
 
+Round 1 status was READY FOR TEST at `22c1817`. Test round 1 (`test-report.md`) returned
+`Verdict: CHANGES NEEDED`. Round 2 follows.
+
+## 11. Rework, round 2 (test round 1 findings)
+
+- `606b1a3` ISO-5: Add test report, round 1 (the tester's file, committed unchanged).
+- `8222eb7` red tests; `d42d2ba` the fix. Files: `DeploymentSettingsTests.cs`,
+  `DeploymentSettings.cs` and `docs/security-deployment.md`, all in plan 4.1. No file
+  outside the plan's list was needed.
+- The L0 check printed `L0: CLEAR` before each build and test run. No database write.
+
+### F-1, Major: other any-host forms in `AllowedHosts`
+
+- **Framework rule checked.** ASP.NET Core's `HostFilteringMiddleware` normalises each
+  `AllowedHosts` entry with `HostString.ToUriComponent()` and treats `*`, `[::]` and `0.0.0.0`
+  as top-level wildcards that allow any host. Entries starting `*.` are subdomain wildcards.
+  Every form containing `*` was already refused.
+- **Fix.** `CheckAllowedHosts` now also refuses an entry whose normalised form is `*`, `[::]` or
+  `0.0.0.0`, and any entry whose host, with brackets removed, parses as `IPAddress.Any` or
+  `IPAddress.IPv6Any` (so `::` and `[0:0:0:0:0:0:0:0]` too). An entry that cannot be
+  normalised is refused (fail closed). The message names the key and the forms, never the
+  value.
+- **Tests.** D-2 gains `0.0.0.0`, `[::]`, `forms.test.invalid;[::]`,
+  `forms.test.invalid;0.0.0.0`, `::`, `[0:0:0:0:0:0:0:0]`. D-5's "does not start" case is now a
+  theory over `*`, `0.0.0.0`, `[::]` and `forms.test.invalid;[::]`, through the real host, as
+  the tester reproduced it.
+- **Docs.** `docs/security-deployment.md` names `0.0.0.0`, `[::]` and other unspecified
+  addresses as refused, and why.
+
+### F-2, Minor: non-canonical proxy addresses
+
+- **Fix.** In strict mode an entry must equal `address.ToString()` of its parsed address
+  (`IsCanonical` replaces `IsPlainAddress`). That refuses `127.1`, `0x7f.0.0.1`, `010.0.0.1`
+  (read by .NET as `8.0.0.1`), a bare number, an uncompressed or upper-case IPv6, a range and
+  surrounding spaces. Development and Testing are unchanged (D-6).
+- **Tests.** D-4 gains `127.1`, `0x7f.0.0.1`, `010.0.0.1`, `10`, `0:0:0:0:0:0:0:1`,
+  `::FFFF:127.0.0.1`. A new theory, D-4 "accepts a canonical address", checks `127.0.0.1`,
+  `10.0.0.5`, `::1` and `2001:db8::1` still start. The harness's `127.0.0.1` is canonical.
+- **Docs.** The deploy notes give the canonical forms and the refused ones.
+
+### F-3, Minor: spaces around an `AllowedHosts` entry
+
+- **Fix.** An entry that differs from its trimmed form is refused at startup, like the
+  proxy entries.
+- **Tests.** D-2 gains ` forms.test.invalid`, `forms.test.invalid ` and
+  `forms.test.invalid; other.test.invalid`.
+
+### Red and green
+
+| Run | Command | Exit | Result |
+|---|---|---|---|
+| Build | `dotnet build DigitalHub.slnx -c Release` (before and after the fix) | 0, 0 | `13 Warning(s)`, `0 Error(s)` both times; equal to the baseline |
+| Red, on `8222eb7` | `dotnet test tests/DigitalHub.PublicApi.Tests/DigitalHub.PublicApi.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~DeploymentSettingsTests"` | 1 | `Failed: 17, Passed: 24, Total: 41`. Failed: D-2 `0.0.0.0`, `[::]`, `forms.test.invalid;[::]`, `forms.test.invalid;0.0.0.0`, `::`, `[0:0:0:0:0:0:0:0]`, ` forms.test.invalid`, `forms.test.invalid `, `forms.test.invalid; other.test.invalid`; D-4 `127.1`, `0x7f.0.0.1`, `010.0.0.1`, `0:0:0:0:0:0:0:1`, `::FFFF:127.0.0.1`; D-5 `0.0.0.0`, `[::]`, `forms.test.invalid;[::]`. Every new negative row was red except D-4 `10`, which the old check already refused (kept as a regression row). The four canonical-address rows passed, as positive controls must |
+| Green, on `d42d2ba` | same | 0 | `Passed!  - Failed: 0, Passed: 41, Skipped: 0, Total: 41` |
+
+The public API's CI total moves from the expected 172 to **194** (153 + 41 D cases). The
+admin total and name hash are unchanged. The full API suites are still NOT RUN locally (C-4);
+the CI `api` job covers them (M-b). Website and Studio are unchanged in this round.
+
+### Observations, recorded and not changed
+
+- **O-a.** `readPublicFormsApi` refuses only the exact `PUBLIC_SITE_URL` origin, not a `www.`
+  variant or the other scheme. A wrong value breaks the forms and leaks nothing; the Phase D
+  deploy checklist (ISO-6) sets the real value.
+- **O-b.** In the test proxy, a client `Connection: host` makes the proxy drop `Host`, and a
+  raw `#` after `?` is forwarded in the query. Test-tool fidelity only; the target stays
+  fixed and loopback.
+- **O-c.** `website/browser-tests/consent.spec.ts:6` documents a build command without
+  `PUBLIC_FORMS_API_URL`. That file is out of scope (plan 4.2); left for a later change.
+
+### Coverage row updated
+
+| Item | Source | Status | Evidence |
+|---|---|---|---|
+| `AllowedHosts` and `KnownProxies` required outside Development and Testing, with no default and no `*` or other any-host form; canonical proxy addresses; values at deploy | O-1, "Set them in ISO-5"; test round 1 F-1 to F-3 | Done | D tests 17 red on `8222eb7`, 41 of 41 green on `d42d2ba`; deploy notes updated |
+
 Status: READY FOR TEST
