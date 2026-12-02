@@ -22,6 +22,14 @@ if [ -n "$omit" ]; then
   echo "::error title=npm audit ($app)::npm is set to omit \"$omit\"; the audit must cover the full tree, development packages included. Remove NODE_ENV=production, NPM_CONFIG_OMIT, npm_config_production or the omit setting in .npmrc."
   exit 1
 fi
+# On a GitHub runner the JSON goes to RUNNER_TEMP, as before. Elsewhere it goes
+# to a private mktemp folder, removed on exit; RUNNER_TEMP is never removed.
+if [ -n "${RUNNER_TEMP:-}" ]; then
+  out_dir=$RUNNER_TEMP
+else
+  out_dir=$(mktemp -d) || { echo "::error title=npm audit ($app)::mktemp -d failed"; exit 1; }
+  trap 'rm -rf "$out_dir"' EXIT
+fi
 npm audit --audit-level=high || true
-npm audit --audit-level=high --json > "$RUNNER_TEMP/audit.json" || true
-node ../.github/security/gate.mjs npm "$RUNNER_TEMP/audit.json" "$app"
+npm audit --audit-level=high --json > "$out_dir/audit.json" || true
+node ../.github/security/gate.mjs npm "$out_dir/audit.json" "$app"

@@ -8,9 +8,9 @@
  * the pages could not be loaded.
  *
  * Ports come from the environment, so another agent can run this on its own
- * range. The defaults are Cursor's: CSP_CHECK_PORT=4380 for the site and
- * CSP_CHECK_DEBUG_PORT=4381 for the browser. This process stops only the
- * browser it started.
+ * range. The defaults are in the agents' 42xx range: CSP_CHECK_PORT=4282 for
+ * the site and CSP_CHECK_DEBUG_PORT=4283 for the browser. The old defaults,
+ * 4380 and 4381, are retired. This process stops only the browser it started.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -28,8 +28,8 @@ function port(name: string, fallback: number): number {
   return value;
 }
 
-const sitePort = port("CSP_CHECK_PORT", 4380);
-const debugPort = port("CSP_CHECK_DEBUG_PORT", 4381);
+const sitePort = port("CSP_CHECK_PORT", 4282);
+const debugPort = port("CSP_CHECK_DEBUG_PORT", 4283);
 const outDir = path.join(process.cwd(), "out");
 
 interface Violation {
