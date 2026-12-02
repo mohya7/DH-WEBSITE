@@ -201,7 +201,7 @@ describe("the public forms proxy in the test server", () => {
         TE: "trailers",
         Trailer: "X-Checksum",
         Upgrade: "h2c",
-        "Proxy-Authorization": "Basic dXNlcjpwYXNz",
+        "Proxy-Authorization": "Basic aXNvNQ==",
         "X-Kept": "yes",
       },
       '{"name":"proxy"}',
