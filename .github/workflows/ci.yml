@@ -202,6 +202,9 @@ jobs:
           CONTENT_SOURCE: snapshot
           # Section 6: canonical URLs and the sitemap. The build refuses to run without it.
           PUBLIC_SITE_URL: https://digitalhub.com.eg
+          # ISO-5: the one proxy rule in web.config forwards /api/v1/public/<word> here.
+          # Required, with no default; the deployed value is set at deploy.
+          PUBLIC_FORMS_API_URL: http://127.0.0.1:5098
         run: npm run build
 
       - name: Upload test report
@@ -243,6 +246,9 @@ jobs:
       # with Windows authentication locally.
       ConnectionStrings__Content: Server=localhost,1433;Database=DigitalHubContent;User ID=dh_content_app;Password=CiOnlyApp2026Passw0rd;Encrypt=True;TrustServerCertificate=True
       ConnectionStrings__ContentAdmin: Server=localhost,1433;Database=DigitalHubContent;User ID=sa;Password=CiOnlySa2026Passw0rd;Encrypt=True;TrustServerCertificate=True
+      # ISO-5: the end-to-end public forms API runs as dh_public_forms (ISO-3). The harness
+      # rewrites it to DigitalHubContent_E2e and passes it, and nothing else of this env, to that API.
+      ConnectionStrings__PublicForms: Server=localhost,1433;Database=DigitalHubContent;User ID=dh_public_forms;Password=CiOnlyForms2026Passw0rd;Encrypt=True;TrustServerCertificate=True
       # Workflow-only token signing key for the end-to-end API; locally it comes from user-secrets.
       Auth__SigningKey: ci-only-signing-key-not-a-secret-0123456789abcdef
     defaults:
@@ -255,7 +261,9 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: studio/package-lock.json
+          cache-dependency-path: |
+            studio/package-lock.json
+            website/package-lock.json
 
       - run: npm ci
 
@@ -276,11 +284,13 @@ jobs:
         with:
           dotnet-version: "10.0.404"
 
-      - name: Create the restricted login for the end-to-end API
+      - name: Create the restricted logins for the end-to-end APIs
+        # The harness creates each login's user and role membership in DigitalHubContent_E2e.
         run: |
           docker exec ${{ job.services.mssql.id }} /opt/mssql-tools18/bin/sqlcmd \
             -S localhost -U sa -P "$SA_PASSWORD" -C -b -Q "
-              CREATE LOGIN [$APP_LOGIN] WITH PASSWORD = N'$APP_PASSWORD', CHECK_POLICY = OFF;"
+              CREATE LOGIN [$APP_LOGIN] WITH PASSWORD = N'$APP_PASSWORD', CHECK_POLICY = OFF;
+              CREATE LOGIN [$FORMS_LOGIN] WITH PASSWORD = N'$FORMS_PASSWORD', CHECK_POLICY = OFF;"
 
       - name: Put mssql-tools18 sqlcmd first on the path for the end-to-end harness
         # The harness calls sqlcmd with -C (trust the container's certificate), as
@@ -295,6 +305,21 @@ jobs:
 
       - name: Install Playwright's Chromium
         run: npx playwright install --with-deps chromium
+
+      - name: Website dependencies for the form tests
+        working-directory: website
+        run: npm ci
+
+      - name: Website snapshot build for the form tests
+        # ISO-5: website-forms.spec.ts serves this build and reaches the public forms API
+        # through its web.config rule. The address must be the harness's public API
+        # (DH_E2E_PUBLIC_API_PORT, default 5098); start-website.ts refuses any other.
+        working-directory: website
+        env:
+          CONTENT_SOURCE: snapshot
+          PUBLIC_SITE_URL: https://digitalhub.com.eg
+          PUBLIC_FORMS_API_URL: http://127.0.0.1:5098
+        run: npm run build
 
       - name: End-to-end suite
         env:
@@ -455,6 +480,9 @@ jobs:
       BROWSER_TESTS_BLOCKING_FROM: "2026-11-18"
       CONTENT_SOURCE: snapshot
       PUBLIC_SITE_URL: https://digitalhub.com.eg
+      # ISO-5: required by the build. Nothing listens there in this job; serve-built.mjs
+      # answers 502 on /api/v1/public/<word>, and these tests mock those routes in the browser.
+      PUBLIC_FORMS_API_URL: http://127.0.0.1:5098
       PLAYWRIGHT_HTML_OPEN: never
     defaults:
       run:
