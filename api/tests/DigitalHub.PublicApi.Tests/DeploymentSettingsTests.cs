@@ -38,6 +38,18 @@ public sealed class DeploymentSettingsTests
     [InlineData("forms.test.invalid;*")]
     [InlineData("*.test.invalid")]
     [InlineData("forms.test.invalid;;")]
+    // Round 1, F-1: the framework's other top-level wildcards (HostFilteringMiddleware:
+    // "*", "[::]" and "0.0.0.0" each allow any host), and other unspecified addresses.
+    [InlineData("0.0.0.0")]
+    [InlineData("[::]")]
+    [InlineData("forms.test.invalid;[::]")]
+    [InlineData("forms.test.invalid;0.0.0.0")]
+    [InlineData("::")]
+    [InlineData("[0:0:0:0:0:0:0:0]")]
+    // Round 1, F-3: an entry with surrounding spaces would match no Host at all.
+    [InlineData(" forms.test.invalid")]
+    [InlineData("forms.test.invalid ")]
+    [InlineData("forms.test.invalid; other.test.invalid")]
     public void D2_Production_refuses_a_wildcard_or_blank_AllowedHosts_entry(string hosts)
     {
         var error = Assert.Throws<InvalidOperationException>(() =>
@@ -62,6 +74,14 @@ public sealed class DeploymentSettingsTests
     [InlineData("not-an-ip")]
     [InlineData("")]
     [InlineData("127.0.0.1/8")]
+    // Round 1, F-2: shorthand, hexadecimal and zero-padded IPv4 (.NET reads 010.0.0.1 as
+    // 8.0.0.1), and IPv6 not in canonical form. The entry must equal the parsed address.
+    [InlineData("127.1")]
+    [InlineData("0x7f.0.0.1")]
+    [InlineData("010.0.0.1")]
+    [InlineData("10")]
+    [InlineData("0:0:0:0:0:0:0:1")]
+    [InlineData("::FFFF:127.0.0.1")]
     public void D4_Production_refuses_a_KnownProxies_entry_that_is_not_an_IP_address(string entry)
     {
         var error = Assert.Throws<InvalidOperationException>(() =>
@@ -71,6 +91,17 @@ public sealed class DeploymentSettingsTests
         Assert.Contains(KnownProxiesKey, error.Message, StringComparison.Ordinal);
         if (entry.Length > 0)
             Assert.DoesNotContain(entry, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("10.0.0.5")]
+    [InlineData("::1")]
+    [InlineData("2001:db8::1")]
+    public void D4_Production_accepts_a_canonical_address(string entry)
+    {
+        var proxies = DeploymentSettings.KnownProxies(Config((AllowedHostsKey, Host), (KnownProxiesKey + ":0", entry)), Environment("Production"));
+        Assert.Equal(new[] { IPAddress.Parse(entry) }, proxies);
     }
 
     [Fact]
@@ -88,10 +119,14 @@ public sealed class DeploymentSettingsTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(other)).StatusCode);
     }
 
-    [Fact]
-    public async Task D5_Production_does_not_start_with_a_wildcard_AllowedHosts()
+    [Theory]
+    [InlineData("*")]
+    [InlineData("0.0.0.0")]
+    [InlineData("[::]")]
+    [InlineData("forms.test.invalid;[::]")]
+    public async Task D5_Production_does_not_start_with_a_wildcard_AllowedHosts(string allowedHosts)
     {
-        await using var factory = ProductionFactory("*");
+        await using var factory = ProductionFactory(allowedHosts);
         var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
         Assert.Contains(AllowedHostsKey, Messages(error), StringComparison.Ordinal);
     }
