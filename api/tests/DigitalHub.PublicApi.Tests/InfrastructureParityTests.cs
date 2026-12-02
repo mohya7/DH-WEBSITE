@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace DigitalHub.PublicApi.Tests;
 
 /// <summary>
-/// ISO-2 (plan 3.4.2): six infrastructure files are copied from the admin API and
+/// ISO-2 (plan 3.4.2): nine infrastructure files are copied from the admin API and
 /// must not drift, three of them security controls (log redaction, security
 /// headers, the safe 500 body). The two copies are compared as text, with only
 /// the namespace line and RateLimitLog's category allowed to differ. A change to
@@ -20,6 +20,9 @@ public sealed partial class InfrastructureParityTests
         "UnhandledExceptionHandler.cs",
         "RateLimitLog.cs",
         "SensitiveDestructuringPolicy.cs",
+        "LogFormat.cs",
+        "LogValueEscaper.cs",
+        "ConsoleLogSink.cs",
     };
 
     [Theory]
@@ -55,6 +58,23 @@ public sealed partial class InfrastructureParityTests
 
         // A file with no namespace line is refused rather than compared.
         Assert.Throws<InvalidOperationException>(() => Normalize("public class X;\n", isRateLimitLog: false));
+    }
+
+    /// <summary>
+    /// log-forging-f4 (round 4, gate 1 R2-4): each API registers the escaper and writes
+    /// its console log through ConsoleLogSink, never through Serilog's own console sink.
+    /// </summary>
+    [Theory]
+    [InlineData("admin")]
+    [InlineData("public")]
+    public void Program_registers_LogValueEscaper_and_ConsoleLogSink(string api)
+    {
+        var project = api == "admin" ? "DigitalHub.Api" : "DigitalHub.PublicApi";
+        var program = File.ReadAllText(Path.Combine(RepositoryRoot(), "api", "src", project, "Program.cs"));
+
+        Assert.True(program.Contains("ConsoleLogSink.ForConsole(", StringComparison.Ordinal), project + "/Program.cs does not write through ConsoleLogSink.ForConsole(");
+        Assert.True(program.Contains(".Enrich.With<LogValueEscaper>()", StringComparison.Ordinal), project + "/Program.cs does not register .Enrich.With<LogValueEscaper>()");
+        Assert.False(program.Contains("WriteTo.Console(", StringComparison.Ordinal), project + "/Program.cs still writes through WriteTo.Console(");
     }
 
     /// <summary>LF line ends; the one namespace line and, in RateLimitLog.cs, the one Category line replaced.</summary>
