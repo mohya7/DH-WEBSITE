@@ -197,6 +197,34 @@ describe("screenshot parity: images", () => {
     expect(compareImages([img(box(10, 20, 300, 200)), img(box(10, 300, 300, 200))], [img(box(10, 20, 300, 200))]).problems[0]).toMatch(/missing from the new page/);
   });
 
+  const failedOld = { ...img(box(10, 20, 300, 200), null as unknown as number), src: "http://127.0.0.1:4392/assets/uploads/x.webp" };
+  const failedNew = { ...img(box(10, 20, 300, 200), null as unknown as number), src: "http://127.0.0.1:4393/media/x.webp" };
+  const failedNoSrc = { ...img(box(10, 20, 300, 200), null as unknown as number), element: "div.hero", src: "" };
+
+  it("names the old side and its url when only the old image failed", () => {
+    const { problems } = compareImages([failedOld], [img(box(10, 20, 300, 200))]);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/did not load on the old page: http:\/\/127\.0\.0\.1:4392\/assets\/uploads\/x\.webp/);
+  });
+
+  it("names the new side and its url when only the new image failed", () => {
+    const { problems } = compareImages([img(box(10, 20, 300, 200))], [failedNew]);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/did not load on the new page: http:\/\/127\.0\.0\.1:4393\/media\/x\.webp/);
+  });
+
+  it("names the element when the failed image has no src", () => {
+    const { problems } = compareImages([failedNoSrc], [img(box(10, 20, 300, 200))]);
+    expect(problems).toEqual(["image 1 (div.hero) did not load on the old page: (no src)"]);
+  });
+
+  it("a one-sided image is still a problem", () => {
+    // Regression guard: the message changes, the verdict does not.
+    expect(compareImages([failedOld], [img(box(10, 20, 300, 200))]).problems.length).toBe(1);
+    expect(compareImages([img(box(10, 20, 300, 200))], [failedNew]).problems.length).toBe(1);
+    expect(compareImages([failedNoSrc], [img(box(10, 20, 300, 200))]).problems.length).toBe(1);
+  });
+
   it("allows one pixel of rounding when the media pipeline scaled a file, and nothing more", () => {
     const scaled = (width: number, height: number) => ({ ...img(box(10, 20, 153.6, 48), width / height), natural: { width, height } });
     // 718×206 stored at 184×52: 52.8 rounded down.
