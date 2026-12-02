@@ -341,7 +341,7 @@ export const SRI_BLOCKING_FROM = "2026-11-26";
  * The first day the "external stylesheet without integrity" check fails the build
  * (GAP-11b): a new gate, so its own seven days of reporting from the expected merge date.
  */
-export const STYLESHEET_SRI_BLOCKING_FROM = "2026-11-30";
+export const STYLESHEET_SRI_BLOCKING_FROM = "2026-12-10";
 
 type ParsedNode = {
   tagName?: string;

@@ -388,7 +388,7 @@ describe("external stylesheet integrity check (GAP-11b)", async () => {
 
   it("has its own blocking date, separate from the script gate", () => {
     expect(mod.STYLESHEET_SRI_BLOCKING_FROM).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(mod.STYLESHEET_SRI_BLOCKING_FROM >= "2026-11-29").toBe(true);
+    expect(mod.STYLESHEET_SRI_BLOCKING_FROM >= "2026-12-10").toBe(true);
     expect(SRI_BLOCKING_FROM).toBe("2026-11-26");
     const problems = check(page('<link rel="stylesheet" href="https://cdn.example/x.css">'));
     const date = mod.STYLESHEET_SRI_BLOCKING_FROM;
