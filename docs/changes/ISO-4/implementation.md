@@ -384,4 +384,273 @@ Run on c3. The Studio has no change yet.
    - then c4 as planned, with E-1 following the same ruling;
    - then the e2e run if `_E2e` is confirmed free.
 
-Status: BACK TO ARCHITECT
+Round 1 ended here with the status BACK TO ARCHITECT. Round 2 follows.
+
+## Round 2 (after gate 1 Round 2)
+
+- Developer, round 2, 3 December 2026. Gate 1 Round 2 is `Verdict: APPROVED`
+  (`plan-approval.md` Round 2). It re-rules C-4, C-7, C-8 and C-13, adds C-14, and settles
+  m2-1 to m2-6.
+- Section 3 above stays as history. Where round 1's sections 2, 4, 5 and 7 differ from this
+  section, this section is current.
+
+### R2.1 Base and commits
+
+- `git fetch origin`: `origin/rebuild/dotnet-platform` is still
+  `f3af2dc5d9831f04f9ad3448cb099c7c20f471d6`.
+- `gh pr list --state open`: #90, #89, #88 and #60. None touches `api/README.md`,
+  `docs/security-deployment.md`, `studio/e2e/env.ts`, `studio.spec.ts`, `paging.spec.ts` or
+  `admin-host.spec.ts`. Checked before c4.
+- `git -C ../dh-platform-claude-iso-6 status --short` shows only `?? docs/changes/ISO-6/`, so
+  C-11 held until c4.
+
+| Commit | SHA | What |
+|---|---|---|
+| Records (C-14) | `2307e99` | `plan.md` round 2, `plan-review.md` Round 2, `plan-approval.md` Round 2. Committed by the orchestrator as "ISO-4: Plan, round 2" |
+| c3b | `5a965d0` | Test only: H-3's assertions as plan round 2 5.1. No product file, no other test |
+| c4 | `fbe7c8d` | Studio e2e (`studio.spec.ts`, `paging.spec.ts`, `env.ts`, new `admin-host.spec.ts`) and docs (`security-deployment.md`, `api/README.md`) |
+| This record | the commit that adds this section | `implementation.md` round 2 |
+
+Each commit:
+
+- has a subject starting `ISO-4:`;
+- has a body that says why;
+- carries the `Co-Authored-By` trailer;
+- was staged by exact path.
+
+History is not rewritten: c3 `4a77f13` stays, with H-3 red on it.
+
+### R2.2 c3b: what changed in H-3 (C-4 round 2)
+
+`AdminHostTests.The_form_routes_are_gone_on_the_studio_host` keeps its name and now checks:
+
+- **Signed in, on the Studio host:**
+  - `POST /api/v1/public/contact` (JSON contact body) gets 404 or 405;
+  - `POST /api/v1/public/apply` (multipart, PDF-signature CV) gets 404 or 405;
+  - the control `POST /api/v1/zz-control/x` (the same JSON body) gets a status, and each form
+    path's status equals it.
+- **The shape of a 405.** For each of the three, a 405 has an empty body, and its `Allow` does
+  not list `POST`. `Allow` is read from `response.Content.Headers.Allow`, then from
+  `response.Headers`.
+- **Anonymous:** each form path gets 401 or 404 (unchanged).
+- **Nothing stored:** no `contact_requests` row has the marker email, checked before the
+  `finally` cleanup.
+- **Order of checks.** Every check is collected first. The sign-in status is collected too, so
+  nothing throws before the line is printed. Then the one `H-3:` line is printed, with every
+  status, the control's status and the `Allow` values. Then comes one final assertion.
+- **Two additions, used by H-3 only:**
+  - a private constant `ControlPath`;
+  - a private helper `ReadAsync` (status, body and `Allow`).
+
+  No existing method or helper in the file changed. I read gate 1's "no other method or helper
+  changes" that way, and I flag the two additions for the tester.
+
+### R2.3 c3b checks (C-4 round 2, numbered as plan 5.2)
+
+Each run came after `iso5-l0.sh` printed `L0: CLEAR`. All in Release.
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| 1 | `dotnet build DigitalHub.slnx -c Release --no-incremental` | 0 | `0 Error(s)`, `13 Warning(s)` (unchanged) |
+| 2 | Admin focused run, the five-class filter including `RateLimitLogTests` (as in 5.3) | 0 | `Passed: 44, Failed: 0, Total: 44` |
+| 3 | Public focused run (`InfrastructureParityTests`, `DeploymentSettingsTests`) | 0 | `Passed: 54, Total: 54` |
+| 4a | `dotnet test tests/DigitalHub.Api.Tests/DigitalHub.Api.Tests.csproj -c Release --no-build --logger "trx;LogFileName=admin.trx"` | 0 | `Passed: 636, Failed: 0, Skipped: 0, Total: 636` |
+| 4b | `dotnet test tests/DigitalHub.PublicApi.Tests/DigitalHub.PublicApi.Tests.csproj -c Release --no-build --logger "trx;LogFileName=public.trx"` | 0 | `Passed: 195, Total: 195` |
+| 4c | Sorted admin test names at c3b (`--list-tests`), compared with c3 | — | `diff` prints nothing: identical to c3. Still exactly 28 removed and 40 added against the base (5.4) |
+
+**H-3's line at c3b,** from the trx (`scratchpad/iso4/c3b-focus.trx`):
+
+```
+H-3: signed-in contact -> 405 (Allow: DELETE, GET, PUT); signed-in apply -> 405 (Allow: DELETE, GET, PUT); signed-in control /api/v1/zz-control/x -> 405 (Allow: DELETE, GET, PUT); anonymous contact -> 401; anonymous apply -> 401; contact rows stored with the marker -> 0
+```
+
+- The `Allow` header is present, and its value is `DELETE, GET, PUT`, as plan 5.1 expected.
+- H-1 at c3b: `E = 61`, `N = 134`, unchanged from c3.
+
+### R2.4 The red run of the amended H-3 at c2b (m2-1, m2-2)
+
+**Setup:**
+
+- a throwaway detached worktree, created with
+  `git worktree add --detach <scratchpad>/iso4-c2b-wt b64b68f` (`HEAD is now at b64b68f`);
+- c3b's `AdminHostTests.cs` copied in with
+  `git show 5a965d0:api/tests/DigitalHub.Api.Tests/AdminHostTests.cs`;
+- `git status --short` showed only that file modified;
+- Release build: `0 Error(s)`;
+- L0 CLEAR;
+- filter: `FullyQualifiedName~AdminHostTests.The_form_routes_are_gone_on_the_studio_host`.
+
+**Result:** exit 1, `Failed: 1, Passed: 0, Total: 1`.
+
+```
+H-3: signed-in contact -> 201 (Allow: no Allow header); signed-in apply -> 201 (Allow: no Allow header); signed-in control /api/v1/zz-control/x -> 405 (Allow: DELETE, GET, PUT); anonymous contact -> 201; anonymous apply -> 201; contact rows stored with the marker -> 2
+```
+
+Failure message:
+
+```
+The form routes are not gone like a never-routed path: signed-in contact -> 201, not 404 or 405; signed-in apply -> 201, not 404 or 405; signed-in contact -> 201, unlike the control's 405; signed-in apply -> 201, unlike the control's 405; anonymous contact -> 201; anonymous apply -> 201; 2 contact row(s) stored with the marker
+```
+
+**Base evidence for plan 2.8 and the P-7 note.**
+
+- At c2b, the control `POST /api/v1/zz-control/x` gets **405**, with `Allow: DELETE, GET, PUT`.
+- Gate 1 checked that c2b changes no routing file, so this is the base's answer. The
+  content-shaped 405 predates ISO-4.
+- The amended H-3 is red without the removal, and green with it (c3b, R2.3).
+
+**Writes (m2-2).**
+
+- The run stored two contact rows, and H-3's `finally` deleted them. Afterwards, a read-only
+  `SELECT COUNT(*) ... FROM dbo.contact_requests WHERE email LIKE 'iso4-h3-%'` gives `0`.
+- The general (null-vacancy, today UTC) `application_counts` total went from **19 to 20**,
+  measured with a read-only `SELECT ISNULL(SUM([count]),0) ...` before and after. That is an
+  increment of 1, within the ruled "at most 2": the second apply was deduplicated.
+- No mail was sent: `Email:Host` is empty, so the message is logged locally.
+
+**Clean-up.** The worktree was removed with `git worktree remove --force`, and
+`git worktree list` no longer shows it. Nothing from it is committed.
+
+**Apply's non-storage at c3b (m2-2).** It is proven by status, not by a row check: the apply
+path answers 405, equal to the control, in {404, 405}, with an empty 405 body. H-3's "nothing
+stored" checks `contact_requests` only.
+
+### R2.5 c4 checks
+
+| Command | Exit | Result |
+|---|---|---|
+| `npx tsc -b` (studio) | 0 | Clean. `tsconfig.node.json` covers `e2e/env.ts`; Playwright compiles the spec files |
+| `npm test` (studio) | 0 | `Test Files 17 passed (17)`, `Tests 124 passed (124)` |
+| `git grep -n "e2eApiOrigin}/api/v1/public" -- studio` | — | Only `admin-host.spec.ts:50`, E-1's intended request |
+| `git grep -n "Contact__PermitLimit" -- studio` | — | Only the public forms API's environment (`env.ts:106`) and its unit test (`studio/test/e2eForms.test.ts`). Both are unchanged and correct |
+| Website build for e2e: `CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg PUBLIC_FORMS_API_URL=http://127.0.0.1:4293 npm run build` | 0 | `Build output checks passed.` |
+| Studio Playwright, after L0 CLEAR: `DH_E2E_API_PORT=4291 DH_E2E_STUDIO_PORT=4292 DH_E2E_PUBLIC_API_PORT=4293 DH_E2E_WEBSITE_PORT=4294 npx playwright test` | 1 | **NOT RUN to a result: the harness stopped before any test** (below) |
+
+**Why the local e2e run gave no result.**
+
+- `start-api.ts` reported `E2E Release migrations failed; the API was not started.` It pipes
+  the tool's output, so I reproduced the stage with a scratchpad script whose output was
+  scrubbed of connection strings:
+  1. `dotnet tool restore`: exit 0, `Tool 'dotnet-ef' (version '10.0.12') was restored`;
+  2. the admin Release build into `artifacts/e2e`: exit 0;
+  3. `dotnet tool run dotnet-ef -- database update ...`: exit 1, with
+     `Run "dotnet tool restore" to make the "dotnet-ef" command available.`
+- The same happens with a plain environment in `api/`. It also happens in the **base tree
+  `f3af2dc`**, extracted in the scratchpad: restore succeeds, then
+  `dotnet tool run dotnet-ef --version` prints the same line.
+- So the local `dotnet-ef` tool cannot run on this machine, whatever ISO-4 does. I did not change
+  the machine's tool or NuGet cache.
+- **Side effect:** before failing, the harness had dropped and recreated
+  `DigitalHubContent_E2e` (its normal reset). That database is now empty, with no schema. The
+  next e2e run resets it again.
+- **Coverage:** M-a, the CI `studio` job, Pending CI. It should report `39 passed`, including:
+  - "ISO-4 admin host", with its logged statuses and `allow` value;
+  - 10.19;
+  - the ADM-06 paging test;
+  - the four ISO-5 tests.
+
+### R2.6 Records the conditions ask for
+
+**The `.gitignore` note (orchestrator; a gate 1 ratified deviation).**
+
+- `.gitignore:37` (`appsettings.*.json`) ignores `api/src/DigitalHub.Api/appsettings.Development.json`.
+- c2b (`b64b68f`) force-added the file with `git add -f`, as ISO-5 did for the public API's
+  copy, so S-4 reads a tracked file in CI. `git ls-files api/src/DigitalHub.Api` lists it (4.3).
+- **Residual:** once the file is tracked, `.gitignore` no longer keeps local secrets in it out of
+  a commit.
+  - Its only committed content is `{ "AllowedHosts": "*" }`.
+  - Secrets stay in user-secrets (S-6).
+  - The backstop is gitleaks in CI Security (M-d).
+  - The repository is public.
+
+**m2-3: the deploy-doc wording (C-7 round 2).** The new "Studio API: the required host"
+section:
+
+- says that on the Studio host the two form paths "answer as any unknown path does: 401 without a
+  session; with one, 404 or 405 (a 405 has an empty body), or 403 `password_change_required`
+  until a temporary password is changed";
+- promises no status per verb, and no 404;
+- covers 400 for another `Host`, before routing, authentication or rate limiting;
+- names the empty-`Host` residual, for ISO-6;
+- covers the build machine's call with the Studio host (O-13);
+- gives the documented layout first, then ARR with `preserveHostHeader`;
+- says `KnownProxies` is unchanged, and records F-ISO4-1.
+
+No hostname is committed. Where records cite the fallback policy, it is `Program.cs:229-232`
+from c3 on.
+
+**m2-4: A-7 and F-ISO4-2.**
+
+- `ENGINEERING_STANDARDS.md` A-7 lists 400, 401, 403, 404, 409, 413, 422, 429 and 500, not 405,
+  and is marked "Met".
+- On the base, a signed-in POST to any `api/v1/<a>/<b>` that is not a route gets 405 (R2.4, the
+  control at c2b). ISO-4 neither creates nor changes that answer, so it is out of scope here.
+- Proposed follow-up **F-ISO4-2**, for the owner under P-7, not decided: either turn that answer
+  into 404, which changes other routes' answers, or add 405 to A-7. It goes in the PR description
+  as an open owner item.
+
+**Ratified deviations (gate 1 Round 2):**
+
+- the force-added settings file (above);
+- the wording edits in 4.1 files (4.4);
+- `RateLimitLogTests` in the check-2 filter;
+- S-5 "host started" and H-3 "201" on c1 to c2b.
+
+**Deploy-doc edits in c4 (C-7):**
+
+- the line-91 bullet;
+- the SMTP bullet, which now names the public forms API site only;
+- the new section above.
+
+**C-8: GAP-38 closes.** Evidence:
+
+- H-2 green;
+- H-3 as amended, green at c3b (its line in R2.3);
+- H-4 green;
+- the C-5 grep empty;
+- the ISO-2 and ISO-3 records.
+
+GAP-36 stays open for Wave 3.
+
+**C-10 to C-12, for ISO-6.**
+
+- C-11's gate is now met: c4 (`fbe7c8d`) exists on `change/ISO-4`.
+- ISO-6 must rebase onto it before editing `docs/security-deployment.md` or any other 4.1 file.
+- The rebase after the squash (C-10) and the merge order (C-12) are as in section 6.
+
+### R2.7 Coverage table (current)
+
+| Item | Source | Status | Evidence |
+|---|---|---|---|
+| The admin API has no `/api/v1/public/*` route (H-2); on the Studio host the form paths answer as a never-routed path and store nothing (H-3 round 2; E-1) | Refinement plan line 215; ADR 0001 point 5; plan 2.8, 3.1 | Done locally; E-1 Pending CI (M-a) | H-2 green at c3 and c3b; the H-3 line in R2.3; red at c2b in R2.4 |
+| A test sends every admin route with the website's host and gets 400 or 404 (H-1) | Refinement plan line 215, Done when | Done locally | H-1 green c1 to c3b; E = 63 and N = 138 at c1; E = 61 and N = 134 at c3 and c3b |
+| `AllowedHosts` required and exact outside Development and Testing; no hostname committed (S-1 to S-5); form settings gone (S-6) | Refinement plan line 215; ADR 0001 point 5 | Done locally | 5.3; R2.3, full run 636 of 636 |
+| The host check is shared and cannot drift (parity row) | ISO-2 3.4.2; plan 3.2 | Done locally | Parity row green from c2a; public 195 of 195 at c3b |
+| `X-Forwarded-Host` cannot change the checked host (H-5) | Plan 3.2 | Done locally | H-5 green c1 to c3b |
+| No `DigitalHub.Forms` reference; `ApplyPage` branches gone (H-4, C-5) | ADR 0001 point 2; ISO-2 group B | Done locally | H-4 green; C-5 grep empty (5.2) |
+| Group D and F deleted, each test with a public twin or rewritten | ISO-2 hand-off item 3; plan 2.5 | Done locally | Name diff: 28 removed and 40 added, unchanged at c3b (R2.3) |
+| Forwarded-headers test stays on the admin API (F-1 to F-3) | ISO-2 hand-off item 3 | Done locally | Green c1 to c3b |
+| `OnRejected` log wiring keeps a test (R-1) | C-3 (m-3) | Done locally | Green c1 to c3b |
+| `PROJECT_PROFILE.md` line 21 stays true | ISO-2 hand-off item 7 | Done locally | `Authorization_matches_for_every_endpoint` green in the c3b full run |
+| GAP-38 closes with ISO-4 | C-8 (round 2) | Done locally | R2.6, C-8 |
+| e2e seeds repointed to the public API (`studio.spec.ts`, `paging.spec.ts`) | ISO-5 plan 4.2 | Done; run Pending CI (M-a) | `fbe7c8d`; the R2.5 grep |
+| `no-hiring-system.test.ts` reads the apply route from the public API, assertion unchanged | ISO-1 plan line 479 | Done locally | 5.5 |
+| The Studio e2e suite passes with the admin filtering hosts (E-1, M-a) | Refinement plan line 215, Done when | Pending CI (M-a); the local run was NOT RUN to a result (R2.5) | `env.ts` `AllowedHosts: "127.0.0.1"`; `admin-host.spec.ts` |
+| Development and Testing keep working | Plan 2.3 | Done locally for Testing and for the tracked Development file; the Development e2e start is Pending CI | `ApiFactory` sets `*`; 4.3; R2.5 |
+| Deploy doc and `api/README.md` describe the new state; F-ISO4-1 recorded (C-7 round 2) | Plan 4.1; C-7 | Done | `fbe7c8d`; R2.6, m2-3 |
+| A-7 and the routing 405 recorded; F-ISO4-2 proposed (m2-4) | Gate 1 Round 2 | Done (the record); the decision is the owner's | R2.6, m2-4 |
+| G2 checklist; ISO-4 after ISO-5 | `docs/changes/README.md`; ISO-5 `delivery-approval.md:148` | Done | Section 1; R2.1 |
+| Existing suites equal the base, apart from the stated changes | Run `46891256631` | Done locally for the API, website and Studio Vitest; CI Pending | 5.4 to 5.6; R2.3; R2.5 |
+| CI, Security and Workflow lint on the PR head (M-a to M-d); after the merge (M-e) | Plan 5.3 | Pending CI (nothing pushed) | — |
+
+### R2.8 For the tester
+
+- Test on a detached checkout of this branch's head. The `H-3:` line is in the trx StdOut.
+- The c2b red run (R2.4) can be repeated the same way. It adds at most 2 to the general
+  `application_counts` row, and its contact rows are deleted.
+- `DigitalHubContent_E2e` is empty after the failed local harness start (R2.5). A local e2e run
+  needs a working `dotnet tool run dotnet-ef` on the machine. Otherwise the CI `studio` job
+  covers it.
+- New in c3b, for review: the private `ControlPath` and `ReadAsync` in `AdminHostTests.cs`.
+
+Status: READY FOR TEST
