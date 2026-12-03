@@ -1,0 +1,15 @@
+{
+  "GroupId": "<STUDIO_SECURITY_GROUP_ID>",
+  "IpPermissions": [
+    {
+      "IpProtocol": "tcp",
+      "FromPort": 443,
+      "ToPort": 443,
+      "IpRanges": [
+        { "CidrIp": "<OFFICE_CIDR>", "Description": "Office network (ISO-6, O-13)" },
+        { "CidrIp": "<VPN_CIDR>", "Description": "VPN (ISO-6, O-13)" },
+        { "CidrIp": "<BUILD_MACHINE_ADDRESS>/32", "Description": "Build machine, reads the build content route (ISO-6, O-13)" }
+      ]
+    }
+  ]
+}
