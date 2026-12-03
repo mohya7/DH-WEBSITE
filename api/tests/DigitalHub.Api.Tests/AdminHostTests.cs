@@ -94,6 +94,14 @@ public sealed class AdminHostTests(ITestOutputHelper output)
         Assert.True(found.Count == 0, "Public routes on the admin API: " + string.Join(", ", found));
     }
 
+    /// <summary>
+    /// Round 2 (plan 2.8 and 3.1): a removed form path answers exactly as a path that never
+    /// had a route. Signed in, a POST there gets 404 or 405 (the path has the shape of the
+    /// content route api/v1/{collection}/{id:guid}, which takes GET, PUT and DELETE), the
+    /// same as the never-routed control path, with an empty body and no POST in Allow when
+    /// it is 405; anonymous gets 401 or 404; nothing is stored. A live form route answers
+    /// 201, 400, 429 or 503, so this fails while the routes exist.
+    /// </summary>
     [Fact]
     public async Task The_form_routes_are_gone_on_the_studio_host()
     {
@@ -106,21 +114,51 @@ public sealed class AdminHostTests(ITestOutputHelper output)
         try
         {
             var admin = await AuthSession.LoginAsync(studio, ApiFactory.AdminEmail, ApiFactory.AdminPassword);
-            Assert.Equal(HttpStatusCode.OK, admin.Status);
+            if (admin.Status != HttpStatusCode.OK)
+                wrong.Add("sign-in on the Studio host -> " + (int)admin.Status);
 
             var signedInContact = admin.Authorized(HttpMethod.Post, "/api/v1/public/contact");
             signedInContact.Content = JsonContent.Create(ContactBody(marker, email));
-            Expect(results, wrong, "signed-in contact", await studio.SendAsync(signedInContact), HttpStatusCode.NotFound);
+            var contact = await ReadAsync(await studio.SendAsync(signedInContact));
 
             var signedInApply = admin.Authorized(HttpMethod.Post, "/api/v1/public/apply");
             signedInApply.Content = ApplyBody(marker, email);
-            Expect(results, wrong, "signed-in apply", await studio.SendAsync(signedInApply), HttpStatusCode.NotFound);
+            var apply = await ReadAsync(await studio.SendAsync(signedInApply));
+
+            var signedInControl = admin.Authorized(HttpMethod.Post, ControlPath);
+            signedInControl.Content = JsonContent.Create(ContactBody(marker, email));
+            var control = await ReadAsync(await studio.SendAsync(signedInControl));
+
+            foreach (var (what, answer) in new[] { ("signed-in contact", contact), ("signed-in apply", apply), ("signed-in control " + ControlPath, control) })
+            {
+                results.Add($"{what} -> {answer.Status} (Allow: {answer.Allow ?? "no Allow header"})");
+                if (answer.Status is not (404 or 405))
+                    wrong.Add($"{what} -> {answer.Status}, not 404 or 405");
+                if (answer.Status == 405 && answer.Body.Length > 0)
+                    wrong.Add($"{what} -> 405 with a body");
+                if (answer.Status == 405 && answer.Allow is not null && answer.Allow.Split(',').Any(method => method.Trim().Equals("POST", StringComparison.OrdinalIgnoreCase)))
+                    wrong.Add($"{what} -> 405 whose Allow lists POST");
+            }
+
+            if (contact.Status != control.Status)
+                wrong.Add($"signed-in contact -> {contact.Status}, unlike the control's {control.Status}");
+            if (apply.Status != control.Status)
+                wrong.Add($"signed-in apply -> {apply.Status}, unlike the control's {control.Status}");
 
             var anonymousContact = new HttpRequestMessage(HttpMethod.Post, "/api/v1/public/contact") { Content = JsonContent.Create(ContactBody(marker, email)) };
             Expect(results, wrong, "anonymous contact", await studio.SendAsync(anonymousContact), HttpStatusCode.Unauthorized, HttpStatusCode.NotFound);
 
             var anonymousApply = new HttpRequestMessage(HttpMethod.Post, "/api/v1/public/apply") { Content = ApplyBody(marker, email) };
             Expect(results, wrong, "anonymous apply", await studio.SendAsync(anonymousApply), HttpStatusCode.Unauthorized, HttpStatusCode.NotFound);
+
+            // Nothing stored, checked before the cleanup below.
+            using (var scope = factory.Services.CreateScope())
+            {
+                var stored = await scope.ServiceProvider.GetRequiredService<ContentDbContext>().ContactRequests.CountAsync(request => request.Email == email);
+                results.Add("contact rows stored with the marker -> " + stored);
+                if (stored != 0)
+                    wrong.Add($"{stored} contact row(s) stored with the marker");
+            }
         }
         finally
         {
@@ -130,7 +168,21 @@ public sealed class AdminHostTests(ITestOutputHelper output)
         }
 
         output.WriteLine("H-3: " + string.Join("; ", results));
-        Assert.True(wrong.Count == 0, "The form routes still answer on the admin API: " + string.Join("; ", wrong));
+        Assert.True(wrong.Count == 0, "The form routes are not gone like a never-routed path: " + string.Join("; ", wrong));
+    }
+
+    /// <summary>A two-segment api/v1 path that was never a route (plan 2.8).</summary>
+    private const string ControlPath = "/api/v1/zz-control/x";
+
+    private static async Task<(int Status, string Body, string? Allow)> ReadAsync(HttpResponseMessage response)
+    {
+        using (response)
+        {
+            var allow = response.Content.Headers.Allow.Count > 0
+                ? string.Join(", ", response.Content.Headers.Allow)
+                : response.Headers.TryGetValues("Allow", out var values) ? string.Join(", ", values) : null;
+            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(), allow);
+        }
     }
 
     [Fact]
