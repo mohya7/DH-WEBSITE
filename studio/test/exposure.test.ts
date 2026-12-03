@@ -11,8 +11,10 @@
  * temporary folder.
  */
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -105,6 +107,62 @@ async function standIn(handler: Handler, fallback: (request: Recorded) => Reply 
   const port = await listen(server);
   cleanups.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
   return { port, requests, connections: () => connections };
+}
+
+/* DER, for a throwaway self-signed certificate made at test time: no key is committed. */
+function der(tag: number, ...parts: Buffer[]): Buffer {
+  const body = Buffer.concat(parts);
+  const size: number[] = [];
+  for (let value = body.length; value > 0; value >>= 8) size.unshift(value & 0xff);
+  const length = body.length < 0x80 ? Buffer.from([body.length]) : Buffer.from([0x80 | size.length, ...size]);
+  return Buffer.concat([Buffer.from([tag]), length, body]);
+}
+
+function oid(text: string): Buffer {
+  const [first, second, ...rest] = text.split(".").map(Number);
+  const bytes = [40 * first + second];
+  for (const value of rest) {
+    const chunk = [value & 0x7f];
+    for (let remaining = value >> 7; remaining > 0; remaining >>= 7) chunk.unshift(0x80 | (remaining & 0x7f));
+    bytes.push(...chunk);
+  }
+  return der(0x06, Buffer.from(bytes));
+}
+
+/* A self-signed P-256 certificate for one DNS name, valid now. Nothing trusts it. */
+function selfSignedCertificate(name: string): { key: string; cert: string } {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const algorithm = der(0x30, oid("1.2.840.10045.4.3.2"));
+  const subject = der(0x30, der(0x31, der(0x30, oid("2.5.4.3"), der(0x0c, Buffer.from(name)))));
+  const time = (date: Date) => der(0x17, Buffer.from(`${date.toISOString().replace(/[-:T]/g, "").slice(2, 14)}Z`));
+  const now = Date.now();
+  const subjectAltName = der(0x30, oid("2.5.29.17"), der(0x04, der(0x30, der(0x82, Buffer.from(name)))));
+  const tbs = der(0x30,
+    der(0xa0, der(0x02, Buffer.from([2]))),
+    der(0x02, Buffer.from([1])),
+    algorithm,
+    subject,
+    der(0x30, time(new Date(now - 3_600_000)), time(new Date(now + 86_400_000))),
+    subject,
+    publicKey.export({ type: "spki", format: "der" }),
+    der(0xa3, der(0x30, subjectAltName)));
+  const certificate = der(0x30, tbs, algorithm, der(0x03, Buffer.concat([Buffer.from([0]), crypto.sign("sha256", tbs, privateKey)])));
+  const lines = certificate.toString("base64").match(/.{1,64}/g) ?? [];
+  return { key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(), cert: `-----BEGIN CERTIFICATE-----\n${lines.join("\n")}\n-----END CERTIFICATE-----\n` };
+}
+
+/* An https server that accepts TCP and TLS and answers every request with this status. The runner
+   cannot verify its certificate, so it gives up during the handshake: the server has answered. */
+async function httpsStandIn(status: number): Promise<{ port: number; connections: () => number }> {
+  let connections = 0;
+  const server = https.createServer(selfSignedCertificate(STUDIO), (_request, response) => {
+    response.writeHead(status, { "Content-Type": "text/html" });
+    response.end("<p>answer</p>");
+  });
+  server.on("connection", () => { connections += 1; });
+  const port = await listen(server);
+  cleanups.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  return { port, connections: () => connections };
 }
 
 const website = (override: Handler = () => undefined) => standIn(override, goodWebsite);
@@ -221,6 +279,15 @@ describe("the exposure test (ISO-6 T-1 to T-18)", { timeout: 30_000 }, () => {
     } else {
       expect(result.ok).toBe(false);
       expect(failedGroups(result)).toEqual(new Set(["B"]));
+
+      // Test round 1, M-1: over https, a certificate the runner cannot verify is a TLS answer, not "no answer".
+      const secure = await httpsStandIn(status);
+      const tlsArgs = replaced(argsFor({ website: (await website()).port, studio: secure.port, routes: routesFile(oneRoute) }), "--studio", `https://${STUDIO}`);
+      const tlsRun = await runExposure(parseArgs([...tlsArgs, "--studio-expect", "blocked"]));
+      expect(secure.connections(), "the https stand-in accepted the connection").toBeGreaterThan(0);
+      expect(tlsRun.ok).toBe(false);
+      expect(group(tlsRun, "B").map((probe) => probe.verdict)).toEqual(["fail", "fail"]);
+      for (const probe of group(tlsRun, "B")) expect(probe.reason, probe.path).toMatch(/TLS/);
     }
   });
 
@@ -244,6 +311,14 @@ describe("the exposure test (ISO-6 T-1 to T-18)", { timeout: 30_000 }, () => {
     } else {
       expect(result.ok).toBe(false);
       expect(failedGroups(result)).toEqual(new Set(["C"]));
+
+      // Test round 1, M-1: --closed https://<address> on a server whose certificate names its host, not the address.
+      const secure = await httpsStandIn(200);
+      const tlsRun = await run({ website: (await website()).port, studio: (await studio()).port, routes: routesFile(oneRoute), extra: ["--closed", `https://127.0.0.1:${secure.port}`] });
+      expect(secure.connections(), "the https stand-in accepted the connection").toBeGreaterThan(0);
+      expect(tlsRun.ok).toBe(false);
+      expect(failedGroups(tlsRun)).toEqual(new Set(["C"]));
+      expect(group(tlsRun, "C")[0]?.reason).toMatch(/TLS/);
     }
   });
 
@@ -295,8 +370,9 @@ describe("the exposure test (ISO-6 T-1 to T-18)", { timeout: 30_000 }, () => {
     { name: "an empty route list", routes: "[]", rule: /empty/, routeCase: true },
     { name: "an entry with no template", routes: "[{\"method\":\"GET\"}]", rule: /template/, routeCase: true },
     { name: "an entry whose method is not one of the five", routes: "[{\"method\":\"get\",\"template\":\"api/v1/x\"}]", rule: /method/, routeCase: true },
-    { name: "an entry whose template starts with /", routes: "[{\"method\":\"GET\",\"template\":\"/api/v1/x\"}]", rule: /starts with/, routeCase: true },
-  ] as Array<{ name: string; edit?: (args: string[]) => string[]; routes?: string; rule: RegExp; routeCase: boolean }>)("T-11 refuses bad arguments before sending anything: $name", async ({ edit, routes, rule, routeCase }) => {
+    // Test round 1, m-4: the same case also refuses a template whose filled path the HTTP client cannot send.
+    { name: "an entry whose template starts with /", routes: "[{\"method\":\"GET\",\"template\":\"/api/v1/x\"}]", rule: /starts with/, routeCase: true, also: { routes: "[{\"method\":\"GET\",\"template\":\"api/v1/x y\"}]", rule: /cannot be sent/ } },
+  ] as Array<{ name: string; edit?: (args: string[]) => string[]; routes?: string; rule: RegExp; routeCase: boolean; also?: { routes: string; rule: RegExp } }>)("T-11 refuses bad arguments before sending anything: $name", async ({ edit, routes, rule, routeCase, also }) => {
     const site = await website();
     const studioHost = await studio();
     const file = routes === "missing" ? path.join(tempDir(), "missing.json") : routes !== undefined ? routesFile(routes) : routesFile(oneRoute);
@@ -312,6 +388,18 @@ describe("the exposure test (ISO-6 T-1 to T-18)", { timeout: 30_000 }, () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toMatch(rule);
     if (routeCase) expect((error as Error).message).toContain(file);
+    if (also) {
+      const second = routesFile(also.routes);
+      let alsoError: unknown;
+      try {
+        parseArgs(argsFor({ website: site.port, studio: studioHost.port, routes: second }));
+      } catch (caught) {
+        alsoError = caught;
+      }
+      expect(alsoError).toBeInstanceOf(Error);
+      expect((alsoError as Error).message).toMatch(also.rule);
+      expect((alsoError as Error).message).toContain(second);
+    }
     expect(site.requests).toEqual([]);
     expect(studioHost.requests).toEqual([]);
   });
