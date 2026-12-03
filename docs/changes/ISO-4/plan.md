@@ -3,7 +3,19 @@
 - Change id: ISO-4. Branch `change/ISO-4`, cut from `origin/rebuild/dotnet-platform` at
   `f3af2dc5d9831f04f9ad3448cb099c7c20f471d6` (ISO-5, #91). Worktree
   `D:\work\DigitalHub\dh-platform-claude-iso-4`.
-- Author: architect, round 1, 3 December 2026.
+- Author: architect, round 1, 3 December 2026. **Round 2**, 3 December 2026, after the
+  developer's `BACK TO ARCHITECT` at c3 (`implementation.md` section 3). Round 2 changes only
+  what the H-3 finding touches: 2.8 (new), 3.1, the 4.1 `AdminHostTests.cs` and deploy-doc
+  rows, 5.0, 5.1 H-3 and E-1, 5.2 checks 2 and 4, 5.3 M-a, 6, 10, 11 and 12.
+  - **Gate 1 must re-rule four conditions**, because `plan-approval.md` wins where it differs
+    and round 2 now differs from it:
+    - **C-4**, its expected-state table: H-3 is red at c3 (recorded) and green from the new
+      test-only commit c3b, and the table gains a c3b column;
+    - **C-13**, "every other expected-state row stays as in C-4", which points at that table;
+    - **C-7**, the "what is refused" wording (4.1 deploy-doc row);
+    - **C-8**, whose GAP-38 evidence cites H-3, now with the round 2 assertions.
+  - Every other condition (C-1, C-2, C-3, C-5, C-6, C-9 to C-12) and every reviewer Minor
+    stands as approved, unchanged.
 - What was read, all files present:
   - **In full:** `docs/changes/README.md`, `AGENTS.md`, `docs/adr/0001-split-public-forms-api.md`,
     `docs/changes/ISO-5/plan.md`.
@@ -19,8 +31,14 @@
     - ISO-2 `plan.md` 3.4.1 to 3.4.3 (lines 645-792);
     - ISO-2 `implementation.md` section 10;
     - ISO-5 `delivery-approval.md`, lines 140-220.
-- No `plan-review.md`, `plan-approval.md` or `implementation.md` exists for ISO-4. This is the
-  first version.
+- Round 1: no `plan-review.md`, `plan-approval.md` or `implementation.md` existed.
+- Round 2: read in full `plan-review.md` (Round 1, APPROVED, m-1 to m-11), `plan-approval.md`
+  (gate 1, APPROVED, C-1 to C-13) and `implementation.md` (round 1, stopped at c3,
+  `Status: BACK TO ARCHITECT`). Also read: `api/src/DigitalHub.Api/Controllers/ContentController.cs`,
+  the committed `api/tests/DigitalHub.Api.Tests/AdminHostTests.cs` (H-3, lines 97-134), and the
+  ISO-6 plan under review (`D:\work\DigitalHub\dh-platform-claude-iso-6\docs\changes\ISO-6\plan.md`,
+  untracked), for its Studio-host probes. Branch `change/ISO-4` head `2028bb2`; c1 `cb70193`,
+  c2a `d271e53`, c2b `b64b68f`, c3 `4a77f13`; c4 not started.
 
 ## 1. Item
 
@@ -198,6 +216,45 @@ name:
 - **ISO-6** was requested together with ISO-4 and has no branch or worktree yet
   (`git worktree list`). Section 10 covers the shared file.
 
+### 2.8 Round 2: what a removed form path answers on the admin API (the developer's finding at c3)
+
+- **Observed at c3** (`implementation.md` 3.1, the developer's trx output, quoted as theirs):
+
+  ```
+  H-3: signed-in contact -> 405; signed-in apply -> 405; anonymous contact -> 401; anonymous apply -> 401
+  ```
+
+  The 405 has an empty body. H-2 and H-4 are green, H-1 is green with E down by exactly 2, and
+  the C-5 `git grep` prints nothing. The routes are gone.
+- **The developer's control probe** on `StudioHostFactory`, signed in (`implementation.md` 3.2,
+  throwaway, not committed):
+
+  ```
+  DIAG signed-in POST /api/v1/zz-control/x   -> 405
+  DIAG signed-in POST /api/v1/zz-control/x/y -> 404
+  DIAG signed-in POST /api/v1/public/contact -> 405
+  DIAG signed-in GET  /api/v1/public/contact -> 404
+  DIAG signed-in POST /api/v1/zz-nothing     -> 404 {"...","title":"That collection does not exist.","status":404,"code":"unknown_collection"}
+  ```
+
+- **Why, from the code.** `ContentController.cs:14` is `[Route("api/v1/{collection}")]`, and
+  lines 21, 29 and 45 are `[HttpGet("{id:guid}")]`, `[HttpPut("{id:guid}")]` and
+  `[HttpDelete("{id:guid}")]`. So `/api/v1/public/contact` has the shape of
+  `api/v1/{collection}/{id:guid}`, for GET, PUT and DELETE only. Endpoint routing applies the
+  HTTP-method policy to the candidates of that shape and answers 405 for a POST before the
+  `guid` constraint rules the path out. No POST route in the controller has that four-segment
+  shape (the four-segment POST is `{collection}/order`, a literal).
+- **This predates ISO-4.** Before c3 the two form controllers were literal matches and won. Any
+  signed-in POST to `/api/v1/<a>/<b>` that is not a real route gets 405 today, on the base, for
+  example `zz-control/x`. ISO-4 does not create or change this answer; it only makes the two form
+  paths fall into it.
+- **Round 1 said it was a prediction.** 3.1 "Unmatched paths": "This is not verified here";
+  section 6: "The expected answers are 401 for an anonymous request and 404 for a signed-in one;
+  H-3 records the actual ones." The 404 was wrong for POST.
+- **The Done-when is not involved.** H-1 sends every route, and the two form paths, with the
+  **website's** host and gets 400. Host filtering answers before routing, so the 405 never
+  arises there. H-1 is green at c1 to c3 (`implementation.md` 5.3).
+
 ## 3. Design
 
 ### 3.1 Remove the form routes and everything that only served them (ADR 0001 point 5, groups B and D)
@@ -221,17 +278,56 @@ name:
 - `appsettings.json`: remove the `Contact`, `Apply` and `Email` sections.
 - The `ContentDbContext` keeps `ContactRequests` and `ApplicationCounts`; the Studio reads both.
 
-**Unmatched paths after the change.**
+**Unmatched paths after the change (round 2, from the c3 evidence in 2.8).**
 
-- **Expected:** the fallback policy (`Program.cs:242-245`) also applies to requests that match
-  no endpoint. An anonymous POST to `/api/v1/public/contact` would then get 401, and a
-  signed-in one 404.
-- This is not verified here. `BuildContentTests.cs:60-64` already accepts either status for an
-  unmatched path, which suggests it.
-- Proof of removal is therefore the endpoint list plus a signed-in 404. H-3 accepts 401 or 404
-  for the anonymous case, and the developer quotes which one it gets.
+- A removed form path answers exactly as a path that never had a route answers:
+  - **anonymous:** 401, from the fallback policy (`Program.cs:242-245`);
+  - **signed in, POST:** 405 with an empty body, because the path has the shape of
+    `api/v1/{collection}/{id:guid}` (GET, PUT, DELETE). A signed-in POST to
+    `/api/v1/zz-control/x`, never a form route, gets the same;
+  - **signed in, GET:** 404.
+- So H-3 and E-1 accept **404 or 405** for the signed-in POST, and add three assertions that
+  round 1 did not have (5.1):
+  - **the control:** a signed-in POST to `/api/v1/zz-control/x` gets the same status as each
+    form path. The removed paths are indistinguishable from a path that never existed;
+  - **the shape of a 405:** an empty body, and an `Allow` header, when present, that does not
+    list `POST`. Nothing on that path takes a POST;
+  - **nothing stored:** no `contact_requests` row carries H-3's marker email after the
+    requests, checked before the `finally` cleanup.
+- The proof of removal is therefore: the endpoint list (H-2), the assembly and project file
+  (H-4), the C-5 grep, and H-3's "answers like a path that never existed, stores nothing".
+- **Why this is not a weakened test (P-6).** P-6: "Never weaken a gate, guard or test to make
+  something pass. A conflict is resolved by a recorded decision."
+  - The 404 was a stated, unverified prediction of framework behaviour (round 1 3.1 and 6), not
+    a requirement from the item, the ADR or the owner. ADR point 5 asks that the admin API
+    "stops serving" the paths; refinement plan line 215 asks for nothing about the Studio-host
+    status.
+  - The red evidence still points the right way. At c1, c2a and c2b the signed-in contact and
+    apply got 201 (`implementation.md` 5.3), which is outside {404, 405}, so the amended H-3
+    would be red there and green from c3. That is an inference from recorded outcomes, not a
+    run; 5.1 H-3 has the developer run the amended test once against c2b to make it evidence.
+  - The amended test asserts more than the round 1 test: the control and the nothing-stored
+    check would catch a route that answered 404 by hand while still writing.
+  - This revision, through plan review and gate 1, is the recorded decision P-6 asks for.
+- **Not a behaviour change (P-7).** The 405 for a content-shaped POST exists on the base and is
+  not changed by ISO-4. Section 9 stays "None".
 
-**Rejected:**
+**Rejected (round 2): a literal 404 for the signed-in POST (option (b)).** Every way to get it
+fails one of the two limits set for round 2, "within scope" and "without changing behaviour of
+other routes":
+
+- **A general routing change** (a constraint or matcher policy on `{collection}` or `{id}`, or a
+  catch-all that turns 405 into 404). It changes the answer for every signed-in POST to
+  `/api/v1/<a>/<b>`, including `zz-control/x`, which gets 405 today. That is a behaviour change
+  to other routes, and it touches `ContentController` and routing, which are outside 4.1.
+- **A prefix-specific answer** for `/api/v1/public/*`:
+  - as an endpoint (a catch-all controller that returns 404), it puts an `api/v1/public`
+    template back on the admin API, which H-2 forbids and ADR point 5 ("stops serving")
+    excludes;
+  - as middleware or a filter, it is admin code that knows the removed prefix: the "refuse with
+    a filter" option already rejected below.
+
+**Rejected (round 1):**
 
 - Keeping the routes but refusing them with a filter. Dead code with the same rights; ADR
   point 5 says "stops serving".
@@ -366,7 +462,7 @@ smallest way to reuse ISO-5's rule without a drifting copy.
 
 | File | Change |
 |---|---|
-| `api/tests/DigitalHub.Api.Tests/AdminHostTests.cs` (new) | H-1 to H-5 |
+| `api/tests/DigitalHub.Api.Tests/AdminHostTests.cs` (new) | H-1 to H-5. Round 2: H-3's assertions amended as in 5.1, in commit c3b (5.0); no other test in the file changes |
 | `api/tests/DigitalHub.Api.Tests/AllowedHostsSettingTests.cs` (new) | S-1 to S-5 |
 | `api/tests/DigitalHub.Api.Tests/AdminForwardedHeadersTests.cs` (new) | F-1 to F-3 |
 | `api/tests/DigitalHub.Api.Tests/ContactInboxTests.cs` (new) | C-1, C-2: the two Studio tests, seeded through `ContentDbContext` |
@@ -398,7 +494,7 @@ smallest way to reuse ISO-5's rule without a drifting copy.
 
 | File | Change |
 |---|---|
-| `docs/security-deployment.md` | Line 91 bullet: the admin no longer serves the forms. New section "Studio API: the required host" covering: `AllowedHosts` must-set (the host the admin receives, so the Studio host if ARR keeps `Host`); the build machine calls `/api/v1/build/content` with that host (O-13); what is refused; `KnownProxies` unchanged and F-ISO4-1. No hostname |
+| `docs/security-deployment.md` | Line 91 bullet: the admin no longer serves the forms. New section "Studio API: the required host" covering: `AllowedHosts` must-set (the host the admin receives, so the Studio host if ARR keeps `Host`); the build machine calls `/api/v1/build/content` with that host (O-13); what is refused; `KnownProxies` unchanged and F-ISO4-1. No hostname. As amended by gate 1 C-7. **Round 2, "what is refused"**, in substance: any request whose `Host` is not in `AllowedHosts` gets 400 before routing, authentication or rate limiting (with the C-7 residual for requests with no `Host`); on the Studio host, `/api/v1/public/contact` and `/api/v1/public/apply` are not served and answer as any unknown path does: 401 without a session, and with a session 405 with an empty body for a POST (the path has the shape of a content route that takes GET, PUT and DELETE) or 404 for a GET. The doc does not promise a 404 for the form paths |
 | `api/README.md` | Line 3: the admin API no longer references the Forms library or serves the forms; `AllowedHosts` is required outside Development and Testing |
 | `docs/changes/ISO-4/*` | The records |
 
@@ -433,29 +529,39 @@ smallest way to reuse ISO-5's rule without a drifting copy.
    | c1 | Red and guard tests only. The admin `AllowedHostsSetting.cs` is a **stub** whose `Check` methods return without checking and whose `IsStrict` is real, so every test compiles and each red test fails on its own assertion. `AdminForwardedHeadersTests`, `ContactInboxTests`, H-1 and H-5 are added green (guards; see 5.1) |
    | c2 | The host check: the public extraction, the admin file filled in, the `Program.cs` call, `"AllowedHosts": "*"` removed from `appsettings.json`, the new `appsettings.Development.json`, `ApiFactory` `UseSetting("AllowedHosts", "*")` |
    | c3 | The route removal: everything in 3.1 (including the `Contact`, `Apply` and `Email` sections and the `Apply:*` lines in `ApiFactory`), the group F deletions and rewrites of 4.1, and the `no-hiring-system.test.ts` path |
-   | c4 | Studio e2e and docs |
+   | c3b (round 2) | Test only: H-3's assertions in `AdminHostTests.cs` amended as in 5.1. No product file, no other test. The commit body cites this plan's round 2 and `implementation.md` section 3 |
+   | c4 | Studio e2e (E-1 as amended in 5.1) and docs (C-7, with the round 2 wording in 4.1) |
+
+   Gate 1 C-4 split c2 into c2a and c2b. Round 2 keeps that split and the commits already made
+   (c1 `cb70193`, c2a `d271e53`, c2b `b64b68f`, c3 `4a77f13`). History is not rewritten: c3
+   stays as committed, with H-3 red on it, and c3b follows it.
 
    **Expected state of each test, by commit.** Any other state is a stop: report it to the
    tech lead, and do not adjust the test.
 
-   | Test | c1 | c2 | c3 | c4 |
-   |---|---|---|---|---|
-   | H-1 every route, website host, 400 | green | green | green | green |
-   | H-2 no `api/v1/public` route | **red** | **red** | green | green |
-   | H-3 form routes 404 (signed in) | **red** | **red** | green | green |
-   | H-4 no `DigitalHub.Forms` reference | **red** | **red** | green | green |
-   | H-5 `X-Forwarded-Host` ignored | green | green | green | green |
-   | S-1, S-2, S-3 strict rows | **red** | green | green | green |
-   | S-3 lenient rows | green | green | green | green |
-   | S-4 `AllowedHosts` only in `appsettings.Development.json` | **red** | green | green | green |
-   | S-5 Production start without `AllowedHosts` refused | **red** | green | green | green |
-   | S-6 no `Contact`, `Apply`, `Email` in `appsettings.json` | **red** | **red** | green | green |
-   | Parity row `AllowedHostsSetting.cs` | **red** | green | green | green |
-   | `DeploymentSettingsTests` D1-D7 (unchanged) | green | green | green | green |
-   | F-1 to F-3, C-1, C-2 | green | green | green | green |
-   | Deleted group F tests | green | green | gone | gone |
-   | `no-hiring-system.test.ts` | green | green | green (new path) | green |
-   | E-1 (CI only) | — | — | — | green, Pending CI |
+   | Test | c1 | c2a | c2b | c3 | c3b | c4 |
+   |---|---|---|---|---|---|---|
+   | H-1 every route, website host, 400 | green | green | green | green | green | green |
+   | H-2 no `api/v1/public` route | **red** | **red** | **red** | green | green | green |
+   | H-3 form routes not served on the Studio host (round 2 wording) | **red** | **red** | **red** | **red** (round 1 assertion, 405; recorded) | green | green |
+   | H-4 no `DigitalHub.Forms` reference (with C-5) | **red** | **red** | **red** | green | green | green |
+   | H-5 `X-Forwarded-Host` ignored | green | green | green | green | green | green |
+   | S-1, S-2, S-3 strict rows | **red** | green | green | green | green | green |
+   | S-3 lenient and accepted rows | green | green | green | green | green | green |
+   | S-4 `AllowedHosts` only in `appsettings.Development.json` | **red** | **red** | green | green | green | green |
+   | S-5 Production start without `AllowedHosts` refused | **red** | **red** | green | green | green | green |
+   | S-6 no `Contact`, `Apply`, `Email` in `appsettings.json` | **red** | **red** | **red** | green | green | green |
+   | Parity row `AllowedHostsSetting.cs` | **red** | green | green | green | green | green |
+   | `DeploymentSettingsTests` D1-D7 (unchanged) | green | green | green | green | green | green |
+   | F-1 to F-3, C-1, C-2, R-1 | green | green | green | green | green | green |
+   | Deleted group F tests | green | green | green | gone | gone | gone |
+   | `no-hiring-system.test.ts` | green | green | green | green (new path) | green | green |
+   | E-1 (CI only) | — | — | — | — | — | green, Pending CI |
+
+   The c1 to c3 columns are the ones the developer already recorded (`implementation.md` 5.3);
+   every row matched except H-3 at c3, which is the finding in 2.8. At c3b the developer runs
+   5.2 checks 2 and 4 again (the admin focused run and the full admin suite) and quotes H-3's
+   output line, including the control's status and the `Allow` value.
 
 ### 5.1 Tests written first (c1)
 
@@ -493,13 +599,42 @@ All .NET tests are in `[Collection("SqlServer")]` where they start a host. They 
 - **H-2 `The_admin_api_has_no_public_route`.** No `RouteEndpoint` template contains
   `api/v1/public`, in any case.
   - **Red** on c1: the two templates are found.
-- **H-3 `The_form_routes_are_gone_on_the_studio_host`.**
-  - Signed in, on the Studio host: `POST /api/v1/public/contact` with a valid contact body
-    gets 404.
-  - Signed in: `POST /api/v1/public/apply` with a multipart body (a PDF-signature CV) gets
-    404.
-  - Anonymous: each gets 401 or 404, never 2xx and never 400.
-  - **Red** on c1: today the signed-in contact gets 201 and apply gets an HTML 400 or 503.
+- **H-3 `The_form_routes_are_gone_on_the_studio_host`** (name unchanged; **round 2 assertions**,
+  applied in c3b).
+  - Signed in, on the Studio host, with H-3's marker email (C-9):
+    - `POST /api/v1/public/contact` with a valid contact body gets **404 or 405**;
+    - `POST /api/v1/public/apply` with a multipart body (a PDF-signature CV) gets **404 or
+      405**;
+    - **control:** `POST /api/v1/zz-control/x` with the same contact body gets a status, and
+      each form path's status equals it. (At c3 the developer's probe gave 405 for all three.)
+    - **shape of a 405:** for each of the three, when the status is 405, the body is empty, and
+      the `Allow` header does not list `POST`. In .NET's `HttpClient`, `Allow` is a **content**
+      header: the test reads `response.Content.Headers.Allow`, and also
+      `response.Headers.TryGetValues("Allow", ...)`, and treats the header as absent only when
+      it is in neither. The test writes the value to its output. The expected value is
+      `GET, PUT, DELETE`, which ASP.NET Core's method-mismatch answer sets from the candidate
+      endpoints. This is not verified here: if the header is absent from both, the assertion
+      still holds and the developer records "no `Allow` header". That is not a stop.
+  - Anonymous: each form path gets 401 or 404, never 2xx and never 400 (unchanged; 401 at c3).
+  - **Nothing stored:** after the requests and before the `finally` cleanup, no
+    `contact_requests` row has the marker email.
+  - The test writes one output line with every status, the control's status and the `Allow`
+    values, as it does today (`H-3: ...`).
+  - **Red before the removal, by inference, not yet run:** on c1, c2a and c2b the recorded
+    signed-in statuses were 201 (`implementation.md` 5.3), outside {404, 405}, and the contact
+    was stored. So the amended H-3 would fail there too. To turn the inference into evidence
+    (P-8, B-6), the developer runs it once: in a throwaway detached worktree at c2b
+    (`b64b68f`), with c3b's `AdminHostTests.cs` copied in, run the admin focused filter
+    narrowed to `FullyQualifiedName~AdminHostTests.The_form_routes_are_gone_on_the_studio_host`
+    in Release, after the L0 check, and quote the failure line. The worktree is removed after;
+    nothing from it is committed. If it cannot run (database not confirmed free under C-2), it is
+    NOT RUN with that reason, and the inference stands as written here.
+    **Red** at c3 under the round 1 assertion (405, recorded). **Green** from c3b.
+  - **B-6.** "A security fix's red test is committed before the fix." It was: H-3 is in c1
+    (`cb70193`), before the removal in c3. c3b amends one assertion after the fix because the
+    round 1 prediction of the framework's status was wrong; the red run above shows the
+    amended test still fails without the fix.
+  - What it does not assert: a literal 404 for the signed-in POST. 3.1 says why.
 - **H-4 `The_admin_api_does_not_reference_the_forms_library`.**
   `typeof(DigitalHub.Api.Content.ContentStore).Assembly.GetReferencedAssemblies()` contains no
   `DigitalHub.Forms`.
@@ -604,7 +739,13 @@ Both are green on c1 and after.
   - Through `node:http` with an explicit `Host` (the helper pattern of
     `website-forms.spec.ts:28-40`), `GET /health` on the admin port gets 400 with
     `Host: localhost` and with `Host: digitalhub.test.invalid`.
-  - Signed in as the e2e admin, `POST ${e2eApiOrigin}/api/v1/public/contact` gets 404.
+  - **Round 2.** Signed in as the e2e admin, `POST ${e2eApiOrigin}/api/v1/public/contact` gets
+    404 or 405, and the same status as the control
+    `POST ${e2eApiOrigin}/api/v1/zz-control/x`. Both send the JSON body `{}`. When it is 405,
+    the body is empty and the `allow` response header, when present, does not list `POST`. The
+    test logs both statuses and the `allow` value. A form route that still existed would answer
+    `{}` with 400 `validation_failed`, outside {404, 405}, so the check is not vacuous, and it
+    stores nothing in `DigitalHubContent_E2e`.
   - **No separate red run:** before c4 the harness has no `AllowedHosts`, and a red CI run
     would need a push before gate 2. This is the same reasoning as ISO-5 5.3. Its evidence is
     Pending CI (M-a).
@@ -635,15 +776,19 @@ In `api/`:
 2. Red on c1, green on c2 and c3:
 
    ```
-   dotnet test tests/DigitalHub.Api.Tests/DigitalHub.Api.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~AdminHostTests|FullyQualifiedName~AllowedHostsSettingTests|FullyQualifiedName~AdminForwardedHeadersTests|FullyQualifiedName~ContactInboxTests" --logger "trx;LogFileName=iso4-focus.trx"
+   dotnet test tests/DigitalHub.Api.Tests/DigitalHub.Api.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~AdminHostTests|FullyQualifiedName~AllowedHostsSettingTests|FullyQualifiedName~AdminForwardedHeadersTests|FullyQualifiedName~ContactInboxTests|FullyQualifiedName~RateLimitLogTests" --logger "trx;LogFileName=iso4-focus.trx"
    ```
 
-   The outcome is quoted per test from the trx on c1, c2 and c3. Each must match the table in
-   5.0.
+   (Round 2: `RateLimitLogTests` added to the filter for R-1, gate 1 C-3, as the developer
+   already ran it.) The outcome is quoted per test from the trx on c1, c2a, c2b, c3 and c3b.
+   Each must match the table in 5.0. At c3b the expected result is 44 passed, 0 failed (the c3
+   run had 44 cases with H-3 the one failure; c3b adds no case).
 3. `dotnet test tests/DigitalHub.PublicApi.Tests/DigitalHub.PublicApi.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~InfrastructureParityTests|FullyQualifiedName~DeploymentSettingsTests"`:
    the parity row is red on c1 and green on c2, and every `DeploymentSettingsTests` case is
    green on c1, c2 and c3.
-4. Full suites on c3, one at a time, never overlapping, `DigitalHubContent_Test` only:
+4. Full suites on c3, and again on c3b (round 2), one at a time, never overlapping,
+   `DigitalHubContent_Test` only. At c3b the admin total stays **636** (gate 1 C-6), now with
+   0 failed; the public total stays 195:
    - `dotnet test tests/DigitalHub.Api.Tests/DigitalHub.Api.Tests.csproj -c Release --no-build --logger "trx;LogFileName=admin.trx"`
    - `dotnet test tests/DigitalHub.PublicApi.Tests/DigitalHub.PublicApi.Tests.csproj -c Release --no-build --logger "trx;LogFileName=public.trx"`
 
@@ -686,7 +831,7 @@ Not run locally: actionlint, gitleaks and Semgrep (CI Security and Workflow lint
 
 | Id | Job | Condition |
 |---|---|---|
-| M-a | `studio` | `39 passed`, 0 failed; includes "ISO-4 admin host", 10.19, the ADM-06 paging test and the four ISO-5 tests |
+| M-a | `studio` | `39 passed`, 0 failed; includes "ISO-4 admin host" (E-1 with the round 2 assertions: 404 or 405, equal to the control, and its logged statuses and `allow` value quoted from the job log), 10.19, the ADM-06 paging test and the four ISO-5 tests |
 | M-b | `api` | Admin and public totals as in 5.2 check 4, `failed="0"`; name diffs as stated |
 | M-c | `website`, `website-browser`, `section-compare` | Unchanged from run `46891256631`: Vitest 472 passed and 32 skipped (one test file changes its path only); browser stats and section comparison as in the base |
 | M-d | Security, Workflow lint | Green; Semgrep `0 new` |
@@ -715,9 +860,13 @@ Not run locally: actionlint, gitleaks and Semgrep (CI Security and Workflow lint
   - `X-Forwarded-Host` is not trusted (H-5).
   - Residual: a wrong value set at deploy. The deploy notes cover it, and ISO-6's exposure test
     checks it.
-- **Policies.** No change. The removed form paths become unmatched paths. The expected
-  answers are 401 for an anonymous request and 404 for a signed-in one; H-3 records the
-  actual ones.
+- **Policies.** No change. The removed form paths become unmatched paths and answer as any
+  unknown path of the same shape does (round 2, 2.8): 401 for an anonymous request; for a
+  signed-in one, 405 with an empty body for a POST (the shape of `api/v1/{collection}/{id:guid}`,
+  which takes GET, PUT and DELETE) and 404 for a GET. No handler runs and nothing is stored
+  (H-3). The 405 tells a signed-in caller only that a content route of that shape exists, which
+  the Studio's own API already shows; it exists on the base for every such path and ISO-4 does
+  not change it.
 - **Data.** No change to tables or grants. `dh_content_app` no longer takes form writes from
   the internet.
 - **Logins, secrets, dependencies.** None new. The admin drops a project reference and adds no
@@ -769,13 +918,16 @@ None.
 | The test factory in `Production` behaves differently (user-secrets, data protection) | H-tests fail for the wrong reason | `ApiFactory` passes every setting with `UseSetting` and an in-memory key ring; red runs are quoted per test with their messages |
 | ISO-6 or another change edits `docs/security-deployment.md` at the same time | Merge conflict, "parallel changes must change different files" | ISO-4 adds its own section and changes one bullet (line 91); the developer re-checks open pull requests and worktrees before c4 and reports any overlap to gate 1 |
 | The base moves before the build | Stale baselines | 5.0 step 1 |
+| Round 2: accepting 405 hides a form route that came back, or a handler that still writes | The removal is not really proved | H-2 (no `api/v1/public` template) and H-4 are unchanged; H-3 requires each form path to answer exactly as the never-existing control path, an empty 405 body, an `Allow` without `POST`, and no stored row; a live form route answers 201, 400 or 503, all of which fail it (as on c1 to c2b) |
+| Round 2: the `Allow` header is absent or differs from `GET, PUT, DELETE` | The planned value is wrong (not verified here) | Not a stop: the assertion is "does not list `POST`", the test prints the value, and the developer records it; the control equality carries the proof |
+| Round 2: a later change adds a POST route of the shape `api/v1/{x}/{y}` (for example `{collection}/{slug}`) | The control and the form paths could start answering 401, 400 or 2xx from that route | H-3 fails, since 2xx and 400 are outside {404, 405}; that is the right moment to look again, and the failure names the path |
 | Semgrep or a reviewer reads the test deletions as weakening | P-6 dispute | The P-6 note and the 2.5 table |
 
 ## 11. Coverage table
 
 | Item | Source | Status | Evidence |
 |---|---|---|---|
-| The admin API has no `/api/v1/public/*` route (H-2, H-3) | Refinement plan line 215; ADR 0001 point 5 | Planned | |
+| The admin API has no `/api/v1/public/*` route (H-2); on the Studio host the two form paths answer as a never-existing path does, 404 or 405 signed in, 401 or 404 anonymous, and store nothing (H-3, round 2; E-1) | Refinement plan line 215; ADR 0001 point 5; this plan 2.8 and 3.1 | Planned | |
 | A test sends every admin route with the website's host and gets 400 or 404 (H-1) | Refinement plan line 215, Done when | Planned | |
 | `AllowedHosts` is required, exact, with no `*` or default, outside Development and Testing; no hostname committed (S-1 to S-5); the dead form settings are gone (S-6) | Refinement plan line 215; ADR 0001 point 5; ISO-5 3.5 pattern | Planned | |
 | The host check is shared with the public API and cannot drift (parity row) | ISO-2 3.4.2 (T-D1); this plan 3.2 | Planned | |
@@ -797,6 +949,16 @@ None.
 | Round | Point raised | Answer |
 |---|---|---|
 | 1 | None: first version | — |
+| 2 | Developer, `implementation.md` section 3 (`Status: BACK TO ARCHITECT`): H-3 gets 405, not 404, for a signed-in POST to `/api/v1/public/contact` and `/apply`; rule (a) accept 405 too, or (b) a literal 404 | **(a), strengthened.** 2.8 records the finding and its cause (`ContentController.cs:14, 21, 29, 45`; the developer's probe, quoted as theirs). 3.1 rewrites "Unmatched paths": signed-in POST 404 or 405, plus three new assertions (a never-existing control path with an equal status, an empty 405 body with no `POST` in `Allow`, no stored row). (b) is rejected in 3.1: a general routing change alters other routes (`zz-control/x` is 405 today), and a prefix-specific answer is either an `api/v1/public` endpoint (H-2) or the filter already rejected in round 1 |
+| 2 | Same: the wording in 3.1, section 6, M-a and C-7 depends on the ruling | 3.1 and section 6 rewritten; 5.3 M-a names E-1's round 2 assertions and keeps `39 passed`; the 4.1 deploy-doc row gives the C-7 "what is refused" content: 400 for another host before routing; on the Studio host the form paths are not served, 401 without a session, 405 (POST) or 404 (GET) with one; no promise of 404 |
+| 2 | Same: H-3 was committed at c1 and is red at c3; how the change lands | New test-only commit **c3b** after c3 (5.0). History is not rewritten. The 5.0 table now has the c2a, c2b and c3b columns; c1 to c3 are as recorded, H-3 is red at c3 (recorded) and green from c3b. The c1 to c2b red runs stand, because 201 is outside {404, 405} (3.1, P-6) |
+| 2 | Same: E-1 asserts the same signed-in 404 | E-1 rewritten in 5.1: 404 or 405, equal to the control `zz-control/x`, both with body `{}`; an empty 405 body; `allow` without `POST`; nothing stored |
+| 2 | Caller: keep the Done-when intact | Unchanged. H-1 (every route and the two form paths, website host, 400) is not touched; host filtering answers before routing, so the 405 cannot arise there (2.8). M-b totals stay 636 and 195 (gate 1 C-6); M-a stays 39 |
+| 2 | P-6 and P-7 | 3.1 quotes P-6 and explains why the amended H-3 is stronger, not weaker, and that this reviewed revision is the recorded decision. P-7: the 405 predates ISO-4 and is unchanged by it, so no behaviour change; section 9 stays "None" |
+| 2 | Developer's records not raised as questions (`implementation.md` 4.3, 4.4, 5.3) | Ratified as within the approved scope, for the reviewer and gate 1 to confirm: `appsettings.Development.json` force-added past `.gitignore:37` (the plan needs it tracked for S-4; ISO-5 did the same); the three wording edits in 4.1 files (4.4); `RateLimitLogTests` added to the 5.2 check 2 filter (now in the plan). The S-5 "host started" and H-3 "201 on c1" outcomes were within the round 1 prediction table |
+| 2 | Reviewer m-1 to m-11; gate 1 C-1 to C-13 | m-1 to m-11 carried unchanged. C-1, C-2, C-3, C-5, C-6 and C-9 to C-12 carried unchanged (C-3's R-1 is now also in the 5.2 check 2 filter). **Changed, for gate 1 to re-rule** (header): C-4's table (H-3 red at c3, new c3b column), C-13's pointer to it, C-7's "what is refused" wording, and C-8's H-3 evidence. `plan-approval.md` wins where it differs, so these need a new gate 1 ruling, not just this text |
+| 2 | B-6 and P-8: H-3 is amended after the fix, and its redness before the fix is inferred | 5.1 H-3: B-6 is met by c1; the amended test's redness on c1 to c2b is stated as an inference from the recorded 201s, and the developer runs it once against c2b in a throwaway worktree to make it evidence, or records NOT RUN with the reason |
+| 2 | Caller: does ISO-6's exposure test depend on the Studio-host answer for the form paths? | **Not affected.** In the ISO-6 plan (`dh-platform-claude-iso-6/docs/changes/ISO-6/plan.md`, under review), the Studio-host probes are S-1 `GET /` (200 HTML), S-2 `GET /api/v1/auth/me` and S-3 `GET /api/v1/build/content` (anonymous GETs on real routes, 401), S-4 the website's `Host` on the Studio (400, 404 or 421; host filtering answers before routing), S-E (recorded only) and B (no answer). None sends a POST to `/api/v1/public/*` on the Studio host. Its website-side probes judge a refusal as 400 or 404 with no JSON, so an admin 405 leaking through the website would fail them, as its risk row on the IIS 405 already notes. Nothing in ISO-6 needs to change for this ruling |
 
-Status: Ready for plan review, round 1. No owner decision is open. Follow-up F-ISO4-1 is
+Status: Ready for plan review, round 2. No owner decision is open. Follow-up F-ISO4-1 is
 proposed, not asked.

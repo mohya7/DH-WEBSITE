@@ -375,4 +375,278 @@ I accept the plan's own residuals as stated:
 This approval is a role in the pipeline. It is not the owner's confirmation, and it is not an owner
 decision.
 
+Note: Round 1 ended with the verdict APPROVED, for the round 1 plan and commits c1 to c4. Round 2
+below supersedes that verdict, after the developer stopped at c3 (`implementation.md`,
+`Status: BACK TO ARCHITECT`).
+
+## Round 2 (after back-to-architect at c3)
+
+- Tech lead, gate 1, again. 3 December 2026.
+- Branch `change/ISO-4`, worktree `D:\work\DigitalHub\dh-platform-claude-iso-4`, head `2028bb2`.
+  The developer's commits stay: c1 `cb70193`, c2a `d271e53`, c2b `b64b68f`, c3 `4a77f13`, and the
+  records commit `2028bb2`.
+- Plan: `plan.md` round 2. Review: `plan-review.md` Round 2, `Verdict: APPROVED`, no Blocker, no
+  Major, six Minors m2-1 to m2-6. **Both are uncommitted working-tree changes** to the versions in
+  `fa0ecfb` and `2028bb2`. `git diff --stat` prints, verbatim:
+
+  ```
+   docs/changes/ISO-4/plan-review.md | 237 +++++++++++++++++++++++++++++++++
+   docs/changes/ISO-4/plan.md        | 270 ++++++++++++++++++++++++++++++--------
+   2 files changed, 453 insertions(+), 54 deletions(-)
+  ```
+
+  C-14 below says how they are committed.
+- I read in full: `plan-review.md` Round 2, the `plan.md` round 2 diff, `implementation.md`
+  (all 387 lines), and Round 1 of this file. This round I read by targeted lookup only, not in
+  full: `ENGINEERING_STANDARDS.md` (A-7, P-4, P-6, P-7, B-6), the refinement plan (GAP-36 and
+  GAP-38 rows), and the unchanged sections of `plan.md`, which Round 1 read in full. Owner's request, exact, unchanged: "i want to run iso
+  4 and 6" (3 December 2026, in a Claude Code session, replying to "Should I start ISO-4 through
+  /change now, or hold it?"). It authorises starting ISO-4. I do not rely on it for the H-3
+  ruling; nothing in that ruling needs an owner decision (below).
+
+### Decision
+
+Approved. Option (a), strengthened, is the right ruling, and the reviewer's Round 2 agrees. The
+removal is real and proven independently of H-3's status (H-2, H-4, the C-5 grep, H-1's E down by
+exactly 2). The signed-in 404 was the plan's own unverified prediction (round 1 3.1, "This is not
+verified here"). No owner decision, ADR text or standard asks for it. Option (b) would change the
+answer for other routes or put an `api/v1/public` answer back on the admin API. C-4, C-7, C-8 and
+C-13 are re-ruled below, and C-14 is added. C-1 to C-3, C-5, C-6 and C-9 to C-12 stand unchanged.
+
+### What I checked myself, this round
+
+- **Base.** `git fetch origin`; `git rev-parse origin/rebuild/dotnet-platform` gives
+  `f3af2dc5d9831f04f9ad3448cb099c7c20f471d6`. It has not moved, so C-1 needs no rebase.
+- **Open pull requests.** `gh pr list --state open --json number,headRefName,files`: #90
+  (`change/GAP-11b`), #89 (`change/GAP-LOCAL-PORTS`), #88 (`change/D-001-triage`) and #60
+  (`diag/redirects-e2e`), with the same files as in Round 1. None touches a file in 4.1, or
+  `AdminHostTests.cs`.
+- **ISO-6.** `git worktree list` shows `dh-platform-claude-iso-6` on `change/ISO-6` at `fa0ecfb`
+  (ISO-4's plan commit). `git -C ... status --short` shows only `?? docs/changes/ISO-6/`. ISO-6
+  has made no code or doc edit outside its own records, so C-11 still holds.
+- **The 405 predates ISO-4 (m2-1).** This is the point that decides between APPROVED and BLOCKED
+  ON OWNER, so I checked it in the code, not only in the records.
+  - `ContentController.cs:14` is `[Route("api/v1/{collection}")]`. Lines 21, 29 and 45 are
+    `[HttpGet("{id:guid}")]`, `[HttpPut("{id:guid}")]` and `[HttpDelete("{id:guid}")]`. Its only
+    two-segment POST is the literal `[HttpPost("order")]` (line 37).
+  - No other controller in `api/src/DigitalHub.Api/Controllers` has a parameter as its first
+    segment after `api/v1/`. I grepped every `[Route]` and `[Http*("...")]` in that folder,
+    excluding only `Controllers/ContentController.cs`. Every parameterised template sits under a
+    literal class route: `navigation`, `redirects`, `settings`, `users`, `audit`,
+    `contact-requests`, `error-pages`, `applications`, `auth`, `media`, `rich-text`, `schemas`
+    and `build` (`BuildContentController.cs:21`, `[HttpGet("content")]` only).
+  - `git diff --stat f3af2dc b64b68f -- api/src/DigitalHub.Api` lists four files:
+    `Infrastructure/AllowedHostsSetting.cs` (new, 84 lines), `Program.cs` (+5),
+    `appsettings.Development.json` (new, 3 lines) and `appsettings.json` (3 lines,
+    `AllowedHosts` removed). `git diff f3af2dc b64b68f -- api/src/DigitalHub.Api/Program.cs` is
+    the `AllowedHostsSetting.Check` call and its three-line comment, nothing else. None of the
+    four touches routing, and the test factory sets `AllowedHosts` to `*`. So the routing at c2b
+    is the base's routing, and a run of the control path at c2b is evidence for the base (C-4
+    below).
+- **The 403 case (m2-3).** `api/src/DigitalHub.Api/Auth/PasswordChangeGate.cs` refuses any request
+  with the password-change item and an endpoint that is neither `AllowedBeforePasswordChange` nor
+  anonymous. The 405 answer is an endpoint with no such metadata, so the reviewer's "403 until a
+  temporary password is changed" holds.
+- **Fallback policy line.** `Program.cs` at HEAD: `options.FallbackPolicy = ...` is lines 229-232,
+  as m2-3 says. The plan's `242-245` is the pre-c3 numbering.
+- **H-3 as committed** (`AdminHostTests.cs:97-134`): it collects every status and writes the
+  `H-3:` line before its one final assertion. The c1 to c2b statuses (201 for all four requests)
+  and the c3 statuses (405, 405, 401, 401) in `implementation.md` 5.3 come from that line.
+- **A-7.** `ENGINEERING_STANDARDS.md:98`: "Status codes: 400, 401, 403, 404 (also outside scope),
+  409, 413, 422, 429, 500 as the standard defines." 405 is not listed. See m2-4.
+- **Trailers.** `git log --format='%h %s | %(trailers:key=Co-Authored-By,valueonly,separator=;)' f3af2dc..HEAD`
+  prints one trailer per commit for all six (`fa0ecfb`, `cb70193`, `d271e53`, `b64b68f`,
+  `4a77f13`, `2028bb2`), each `Claude Opus 5.5 <noreply@anthropic.com>`. Each subject starts
+  `ISO-4:`.
+
+### The four deviations the plan marks as ratified
+
+I confirm all four, with this evidence:
+
+- **`appsettings.Development.json` force-added.** `git ls-files api/src | grep appsettings` lists
+  it beside the public API's copy from ISO-5. `git show HEAD:api/src/DigitalHub.Api/appsettings.Development.json`
+  is exactly `{ "AllowedHosts": "*" }`. `git check-ignore -v --no-index` gives
+  `.gitignore:37:appsettings.*.json`. **Condition:** `implementation.md` records the reviewer's
+  residual: once tracked, `.gitignore` no longer keeps local secrets in that file out of a commit;
+  the backstop is gitleaks in CI Security (M-d), and the repository is public.
+- **Wording edits in 4.1 files.** `git diff f3af2dc 4a77f13 -- api/src/DigitalHub.Api/Program.cs`
+  shows the new ISO-4 comment and "contact rate limit" changed to "per-address limits".
+  `git diff --stat cb70193 4a77f13 -- .../RequestBodyLimitTests.cs .../RateLimitLogTests.cs`
+  gives `10 insertions(+), 76 deletions(-)`. All ten added lines are comment lines: the two class
+  summaries and the R-1 summary. The deletions are the planned contact cases. No kept assertion
+  changed.
+- **`RateLimitLogTests` in the check 2 filter.** Required by C-3; now in the plan.
+- **S-5 "host started" and H-3 "201 on c1 to c2b".** Both were red on their own assertions, within
+  the C-4 table.
+
+### P-6 and P-7, my own finding
+
+- **P-6, not weaker.** The accepted signed-in statuses grow from {404} to {404, 405}, and three
+  assertions are added: equal to a never-routed control path, an empty 405 body with no `POST` in
+  `Allow`, and no stored contact row. A live form route answers 201, 400, 429 or 503, each outside
+  {404, 405} and each unequal to the control's 405. On c1 to c2b the recorded answers were 201 for
+  all four requests, so the amended test fails there. The C-4 run at c2b below makes that
+  evidence. This round's plan, review and approval are the recorded decision P-6 asks for.
+- **P-7, no behaviour change beyond the approved removal.** The removal is ADR 0001 point 5,
+  accepted by the owner. What a signed-in POST to `api/v1/<a>/<b>` answers is base behaviour,
+  unchanged by ISO-4 (checked above). Section 9 of the plan stays "None". If the c2b run shows
+  the control path does **not** get 405 there, that is a stop, and it comes back to gate 1.
+
+### Re-ruled and added conditions
+
+These replace C-4, C-7, C-8 and C-13 of Round 1. Where they differ from `plan.md` round 2, this
+file wins.
+
+**C-4 (round 2). Commit order, expected states, and the one test change allowed.**
+
+- The commit order is c1, c2a, c2b, c3 (all done), then the records commit (C-14), then **c3b**,
+  then c4. History is not rewritten, and c3 stays as committed, with H-3 red on it.
+- **The lift of "do not adjust the test", for H-3 only.** The developer may change
+  `AdminHostTests.The_form_routes_are_gone_on_the_studio_host`, and only it, in commit c3b only,
+  and only to the round 2 assertions of plan 5.1 H-3. The method name stays. As now, every check
+  is collected first: the ranges, the control equality, the 405 shape and nothing-stored. Then
+  the `H-3:` line is printed, with every status, the control's status and the `Allow` values.
+  Then comes one final assertion. No check may throw before the line is printed, so the c2b run
+  below always shows the control's status. No other method or helper in `AdminHostTests.cs` changes, and no other file
+  changes in c3b. Every other test is still bound by "Any other state is a stop: report it to
+  the tech lead, and do not adjust the test". That includes any surprise at c3b and in the c2b
+  run below.
+- **The expected-state table.** This table governs. Where `plan.md` 5.2 still says "c2" or "green
+  on c2 and c3" (m2-6), this table wins.
+
+  | Test | c1 | c2a | c2b | c3 | c3b | c4 |
+  |---|---|---|---|---|---|---|
+  | H-1, H-5 | green | green | green | green | green | green |
+  | H-2, H-4 (H-4 with C-5) | **red** | **red** | **red** | green | green | green |
+  | H-3 | **red** (201) | **red** (201) | **red** (201) | **red** (round 1 assertion, 405; recorded) | green (round 2 assertions) | green |
+  | S-1, S-2, S-3 strict rows | **red** | green | green | green | green | green |
+  | S-3 lenient and accepted rows | green | green | green | green | green | green |
+  | S-4, S-5 | **red** | **red** | green | green | green | green |
+  | S-6 | **red** | **red** | **red** | green | green | green |
+  | Parity row `AllowedHostsSetting.cs` | **red** | green | green | green | green | green |
+  | `DeploymentSettingsTests` (unchanged) | green | green | green | green | green | green |
+  | F-1 to F-3, C-1, C-2, R-1 | green | green | green | green | green | green |
+  | Deleted group F tests | green | green | green | gone | gone | gone |
+  | `no-hiring-system.test.ts` | green | green | green | green (new path) | green | green |
+  | E-1 | — | — | — | — | — | green, Pending CI |
+
+  The c1 to c3 columns are as recorded in `implementation.md` 5.3. They are not re-run.
+- **Checks at c3b, by number of plan 5.2.**
+  - Check 1: the Release build, 0 errors, warnings still 13.
+  - Check 2: the admin focused run, with the five-class filter including `RateLimitLogTests`.
+    Expected: `Passed: 44, Failed: 0, Total: 44`. Quote H-3's output line, including the
+    control's status and the `Allow` value or "no `Allow` header".
+  - Check 3: the public focused run. Expected: `Passed: 54, Total: 54`.
+  - Check 4: both full suites, one at a time. Expected: admin `Passed: 636, Failed: 0`, public
+    `Passed: 195`. The sorted-name diff is unchanged from c3 (28 removed, 40 added).
+  - Each run is after the L0 check under C-1 and C-2.
+- **The red run of the amended H-3 at c2b (m2-1, m2-2).** It is required before gate 2: gate 2
+  does not approve on the inference alone. The developer runs it. If the developer cannot, the
+  tester runs it and quotes it in `test-report.md`.
+  - Run it in a throwaway detached worktree at `b64b68f`, with c3b's `AdminHostTests.cs` copied
+    in. Use Release, after L0, and only under the C-2 confirmation that no other agent is
+    writing `DigitalHubContent_Test`. The filter is
+    `FullyQualifiedName~AdminHostTests.The_form_routes_are_gone_on_the_studio_host`.
+  - Expected: it fails, with the signed-in contact and apply outside {404, 405} (201 recorded
+    before) and the control `POST /api/v1/zz-control/x` at **405**. Quote the `H-3:` line and the
+    failure message.
+  - **The control's status at c2b is the base evidence for plan 2.8 and the P-7 note** (routing
+    at c2b equals the base, as checked above). `implementation.md` quotes it as such. If the
+    control does not get 405, stop and report to gate 1.
+  - **Writes.** The run writes a contact row, which the `finally` deletes by marker (C-9). It
+    increments the general (null-vacancy) `application_counts` row by **at most 2**: the signed-in
+    and the anonymous apply, as the c1 to c2b runs did (`implementation.md` 5.3). The reviewer's
+    "at most 1" undercounts. `implementation.md` records the increment.
+  - Remove the worktree afterwards. Nothing from it is committed.
+  - **If it cannot run** because the database is not confirmed free, `implementation.md` writes
+    exactly: "NOT RUN: `DigitalHubContent_Test` not confirmed free (C-2). The amended H-3's
+    redness before c3, and the base's 405 for `POST /api/v1/zz-control/x`, are inferred from
+    the routing and the recorded c1 to c2b statuses, not run on the base." The tester then runs
+    it under the same terms. If neither can, gate 2 is `CHANGES NEEDED` until one does.
+- **Apply's non-storage (m2-2).** H-3's "nothing stored" checks `contact_requests` only.
+  `implementation.md` states that apply's non-storage at c3b is proven by its status: equal to
+  the control, in {404, 405}, with an empty 405 body. It is not proven by a row check. An
+  `application_counts` before-and-after check is welcome but not required, because the row is
+  shared.
+
+**C-7 (round 2). The deploy doc.** Round 1's C-7 stands, with one change: the "what is refused"
+part says, in substance:
+
+- a request whose `Host` is not in `AllowedHosts` gets 400 before routing, authentication or
+  rate limiting, with the named residual for requests with no `Host` header;
+- on the Studio host, `/api/v1/public/contact` and `/api/v1/public/apply` are not served. They
+  answer as any unknown path does: 401 without a session; with one, 404 or 405 (a 405 has an
+  empty body), or 403 `password_change_required` until a temporary password is changed.
+
+It promises no status per verb and no 404 for the form paths (m2-3). This overrides the 4.1
+deploy-doc row of `plan.md` round 2 where that row lists "405 ... for a POST ... or 404 for a
+GET". No hostname is committed. Any record that cites the fallback policy uses `Program.cs:229-232`.
+
+**C-8 (round 2). GAP-38 closes with ISO-4.** As Round 1, but the evidence is H-2, H-3 **as
+amended in c3b and green there, with its quoted `H-3:` line**, H-4, the C-5 grep, and the ISO-2
+and ISO-3 records. GAP-38's coverage row moves to Done only once c3b's check 2 is green. GAP-36
+stays open for Wave 3.
+
+**C-13 (round 2). The rest of the plan stands.**
+
+- Scope is exactly 4.1, as amended by C-3, C-7 (round 2) and C-4's c3b, and 4.2. Round 2 adds no
+  file.
+- Order: c1, c2a, c2b, c3, the records commit (C-14), c3b, c4. The red tests came first (B-6,
+  `cb70193` before `4a77f13`). c2a is the pure move.
+- c3b's subject starts `ISO-4:` and is imperative, for example "ISO-4: Accept the routing's 405
+  for the removed form paths in H-3". Its body says why: it cites plan round 2 2.8 and 3.1,
+  `implementation.md` section 3, and this Round 2. It carries the attribution trailer (B-4).
+- E-1 in c4 follows plan 5.1 round 2: 404 or 405, equal to the control, an empty 405 body, and
+  `allow` without `POST`, logged.
+- Merge conditions M-a to M-e stand. M-a stays at `39 passed`, with E-1's logged statuses quoted
+  from the job log. M-b uses the C-6 totals, 636 and 195.
+- Coverage rows that depend on CI stay "Pending CI" until the PR-head run ids are quoted.
+
+**C-14 (new). The records and `implementation.md`.**
+
+- Before c3b, commit `plan.md` round 2, `plan-review.md` Round 2 and this file, in a records-only
+  commit (`ISO-4: Record the plan's round 2 and its approval`, with the trailer). Stage exact
+  paths, and nothing else.
+- `implementation.md` keeps section 3 as history. It adds a round 2 section with:
+  - the c2b run or the NOT RUN text above;
+  - the c3b checks;
+  - the m2-1 to m2-4 records below;
+  - the ratified deviations, with the `.gitignore` residual;
+  - an updated coverage table.
+
+  Its last line becomes the new Status.
+
+### Reviewer's Round 2 Minors
+
+All six are settled here, because the developer may not edit `plan.md`. None is left undone.
+
+| Minor | Where it is settled | What the developer does |
+|---|---|---|
+| m2-1 | C-4, the c2b red run; my own check that routing at c2b equals the base | Quote the control's 405 at c2b as the base evidence for 2.8 and P-7. If the developer cannot run it, record the exact NOT RUN text; the tester then runs it |
+| m2-2 | C-4, "Writes" and "Apply's non-storage" | Record the `application_counts` increment (at most 2) and that apply's non-storage is proven by status |
+| m2-3 | C-7 (round 2) | Deploy-doc wording with 403, no status per verb; `Program.cs:229-232` in records |
+| m2-4 | Below | In `implementation.md` and the PR description: name A-7, state that the content-shaped 405 predates ISO-4 and is out of scope, and propose follow-up **F-ISO4-2** |
+| m2-5 | C-4, the lift for H-3 only and the c3b checks by number | Nothing extra |
+| m2-6 | C-4, "this table wins" | Nothing extra; checks follow C-4's commits, not `plan.md` 5.2's stale "c2" |
+
+**F-ISO4-2, proposed, not decided.** A-7 lists no 405, and `ENGINEERING_STANDARDS.md` marks A-7
+"Met". On the base, a signed-in POST to any `api/v1/<a>/<b>` that is not a route gets 405. Whether
+to turn that into 404, which changes the answer for other routes, or to add 405 to A-7, is an
+owner decision under P-7. It is not taken here, and it does not block ISO-4. It is an open item
+for the owner, listed in the gate 2 PR description.
+
+### ISO-6
+
+C-10 to C-12 stand unchanged. ISO-6's branch exists at `fa0ecfb` with only its untracked records.
+C-11's gate is ISO-4's c4, which now comes after c3b. The reviewer confirmed that no ISO-6 probe
+POSTs to `/api/v1/public/*` on the Studio host, so this ruling needs no change in ISO-6.
+
+### Open items for the owner, none blocking ISO-4
+
+- F-ISO4-1 (admin `KnownProxies`, Phase D) and F-ISO4-2 (A-7 and the routing 405), both proposed.
+- After gate 2: the confirmation to push, and the squash-merge.
+
+This approval is a role in the pipeline. It is not the owner's confirmation, and it is not an owner
+decision.
+
 Verdict: APPROVED
