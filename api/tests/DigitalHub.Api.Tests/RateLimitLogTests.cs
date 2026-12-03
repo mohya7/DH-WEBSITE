@@ -63,6 +63,27 @@ public sealed class RateLimitLogTests
         Assert.DoesNotContain(marker, factory.Sink.All(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// ISO-4 R-1 (approval C-3): the rate limiter's own rejection handler (OnRejected)
+    /// logs every policy it refuses. The contact case above was its only test through
+    /// the middleware; this one uses the build-content policy, which the admin keeps.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_build_content_request_logs_a_warning_naming_the_policy_without_the_token()
+    {
+        using var factory = new LoggingFactory(buildPermitLimit: 1);
+        await GetBuildContentAsync(factory);
+        var refused = await GetBuildContentAsync(factory);
+
+        Assert.Equal(StatusCodes.Status429TooManyRequests, refused);
+        var line = Assert.Single(factory.Sink.Warnings());
+        Assert.Contains("build-content", line, StringComparison.Ordinal);
+        Assert.Contains("/api/v1/build/content", line, StringComparison.Ordinal);
+        Assert.Contains("203.0.113.0/24", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("203.0.113.20", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiFactory.BuildTokenValue, factory.Sink.All(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("203.0.113.20", "203.0.113.0/24")]
     [InlineData("::ffff:198.51.100.7", "198.51.100.0/24")]
@@ -82,7 +103,19 @@ public sealed class RateLimitLogTests
         });
     }
 
-    private sealed class LoggingFactory : ApiFactory
+    private static async Task<int> GetBuildContentAsync(ApiFactory factory)
+    {
+        var context = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = Sender;
+            ctx.Request.Method = HttpMethods.Get;
+            ctx.Request.Path = "/api/v1/build/content";
+            ctx.Request.Headers["X-Build-Token"] = ApiFactory.BuildTokenValue;
+        });
+        return context.Response.StatusCode;
+    }
+
+    private sealed class LoggingFactory(int? buildPermitLimit = null) : ApiFactory
     {
         public CollectingSink Sink { get; } = new();
 
@@ -92,6 +125,8 @@ public sealed class RateLimitLogTests
         {
             base.ConfigureWebHost(builder);
             builder.UseSetting("Contact:PermitLimit", "10");
+            if (buildPermitLimit is int limit)
+                builder.UseSetting("Build:PermitLimit", limit.ToString());
             builder.ConfigureTestServices(services => services.AddSingleton<ILogEventSink>(Sink));
         }
     }
