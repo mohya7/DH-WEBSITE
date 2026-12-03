@@ -155,7 +155,7 @@ describe('no hiring system', () => {
   });
 
   it('still has the apply endpoint, the counter table, and the hr role', () => {
-    const apply = readFileSync(path.join(repo, 'api/src/DigitalHub.Api/Controllers/PublicApplyController.cs'), 'utf8');
+    const apply = readFileSync(path.join(repo, 'api/src/DigitalHub.PublicApi/Controllers/PublicApplyController.cs'), 'utf8');
     const counts = readFileSync(path.join(repo, 'api/src/DigitalHub.Api/Data/ContentModelBuilder.cs'), 'utf8');
     const roles = readFileSync(path.join(repo, 'api/src/DigitalHub.Api/Identity/Roles.cs'), 'utf8');
     expect(apply).toContain('api/v1/public/apply');
