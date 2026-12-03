@@ -328,6 +328,29 @@ describe("the exposure test (ISO-6 T-1 to T-18)", { timeout: 30_000 }, () => {
     expect(sent[0]?.body).toBe("");
   });
 
+  it("T-13 the committed admin route list is well formed and has no public form route", () => {
+    const committed = path.join(repoRoot, "deploy", "exposure", "admin-routes.json");
+    expect(existsSync(committed), committed).toBe(true);
+    // Loaded through parseArgs, with no --routes: the default file beside the script, under the same checks.
+    const options = parseArgs(["--website", `http://${WEBSITE}`, "--studio", `http://${STUDIO}`]);
+    const routes = options.routes;
+
+    expect(path.resolve(options.routesPath)).toBe(committed);
+    expect(routes.length).toBeGreaterThan(0);
+    for (let at = 1; at < routes.length; at += 1) {
+      const [before, after] = [routes[at - 1], routes[at]];
+      // UTF-16 code-unit order, the same as StringComparer.Ordinal (C-3): by template, then method.
+      expect(before.template < after.template || (before.template === after.template && before.method < after.method), `${before.method} ${before.template} before ${after.method} ${after.template}`).toBe(true);
+    }
+    for (const route of routes) {
+      expect(["GET", "POST", "PUT", "PATCH", "DELETE"]).toContain(route.method);
+      expect(route.template.startsWith("/"), route.template).toBe(false);
+      expect(route.template, route.template).not.toContain("api/v1/public");
+    }
+    const templates = routes.map((route) => route.template);
+    for (const required of ["api/v1/auth/login", "api/v1/build/content", "api/v1/settings"]) expect(templates).toContain(required);
+  });
+
   it.each([
     { name: "strict (the default) fails on the 405", method: "DELETE", extra: [], ok: false },
     { name: "--website-405 accept passes the website's non-empty HTML 405", method: "DELETE", extra: ["--website-405", "accept"], ok: true },
