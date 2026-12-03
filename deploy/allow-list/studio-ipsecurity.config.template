@@ -1,0 +1,31 @@
+<!--
+  ISO-6: the Studio allow-list for IIS (ADR 0001 point 5). OFF until the owner
+  answers O-13. Nothing deploys or applies this file, and it holds placeholders
+  only: fill them in on the server, never in the repository.
+
+  - It is an applicationHost.config location block. Apply it at server level
+    (appcmd or Set-WebConfiguration), because the ipSecurity section is locked at
+    site level by default. It covers the Studio site and its API application
+    together. It does not belong in studio/public/web.config.
+  - It needs the IIS role service "IP and Domain Restrictions".
+  - allowUnlisted="false" refuses every address not listed, and
+    denyAction="AbortRequest" drops the connection without an HTTP answer, so the
+    exposure test's blocked mode (probe B) sees no answer. A 403 is an answer and
+    fails probe B.
+  - Keep the build machine on the list, or the website build cannot read
+    GET /api/v1/build/content.
+  - Behind a load balancer, IIS sees the balancer's address, not the visitor's.
+    Restrict at the balancer or the security group instead, or use
+    enableProxyMode only if the balancer overwrites X-Forwarded-For.
+-->
+<location path="<STUDIO_SITE_NAME>">
+  <system.webServer>
+    <security>
+      <ipSecurity allowUnlisted="false" denyAction="AbortRequest">
+        <add ipAddress="<OFFICE_ADDRESS>" subnetMask="<OFFICE_MASK>" allowed="true" />
+        <add ipAddress="<VPN_ADDRESS>" subnetMask="<VPN_MASK>" allowed="true" />
+        <add ipAddress="<BUILD_MACHINE_ADDRESS>" allowed="true" />
+      </ipSecurity>
+    </security>
+  </system.webServer>
+</location>

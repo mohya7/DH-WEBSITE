@@ -196,9 +196,11 @@ the Studio host.
   - A request whose `Host` is not in `AllowedHosts` gets 400, before routing,
     authentication or rate limiting. `X-Forwarded-Host` is not trusted, so it cannot
     change the host that is checked.
-  - *Residual:* a request with no `Host` header at all (HTTP/1.0) passes host
-    filtering, because ASP.NET Core's `AllowEmptyHosts` is on by default. ISO-6's
-    exposure test checks it; turning it off is not part of ISO-4.
+  - *Residual:* a request with no `Host` header, or an empty one, passes host
+    filtering, because ASP.NET Core's `AllowEmptyHosts` is on by default: HTTP/1.0
+    with no `Host` header, and HTTP/1.1 with an empty `Host:` header (which gets 200
+    on `/health`). ISO-6's exposure test probes only the first form (W-E, S-E; see
+    the next section); turning it off is not part of ISO-4 (follow-up F-ISO6-1).
   - On the Studio host, `/api/v1/public/contact` and `/api/v1/public/apply` are not
     served. They answer as any unknown path does: 401 without a session; with one,
     404 or 405 (a 405 has an empty body), or 403 `password_change_required` until a
@@ -210,6 +212,108 @@ the Studio host.
 - The real value of `AllowedHosts` is entered in the Phase D deploy checklist
   (ISO-6). Nothing in the repository holds it; `appsettings.Development.json` holds
   `*` for local runs only.
+
+## Studio host: allow-list and exposure test (ISO-6)
+
+ISO-6 part 1 (ADR 0001, points 5 and 6). The exposure test
+(`deploy/exposure/exposure-test.mjs`) proves from outside that the website's domain reaches
+only the two forms, and that the Studio host answers only where it should. The allow-list
+templates are in `deploy/allow-list/`. `deploy/README.md` explains the options and the local
+two-host simulation.
+
+The live runs below, applying the allow-list, and closing GAP-37 and ISO-6 are **ISO-6b,
+Phase D**. **The allow-list is OFF until the owner answers O-13.** Nothing here has been run
+against a real server.
+
+1. **Values to enter at Phase D.** None of them is in the repository.
+   - The website host and the Studio host (decision D1).
+   - For the public forms API: `AllowedHosts`, `ForwardedHeaders:KnownProxies` and the website
+     build's `PUBLIC_FORMS_API_URL` (previous section; ISO-5 O-a).
+   - For the admin API: `AllowedHosts` (previous section, ISO-4).
+   - **F-ISO4-1, open:** the admin API's `KnownProxies`, if it sits behind ARR. This is a proposed
+     follow-up, decided with the server layout.
+2. **The allow-list, only if O-13 is "yes".**
+   - Choose the security group if the servers are separate, or IIS `ipSecurity` if one server
+     is shared.
+   - Fill in the matching template on the server, never in the repository, and include the
+     build machine.
+   - Keep `denyAction="AbortRequest"`, or the security group's silent drop. A 403 is an answer.
+   - With the security group, also remove any `0.0.0.0/0` or `::/0` rule on ports 80 and 443
+     from that group. This works only when the Studio has its own instance or load balancer.
+   - If O-13 is "no", record the O-13 row's words instead: "sign-in, rate limits and lockout
+     are the only barrier". The exposure test then runs in `answer` mode only.
+   - **Until O-13 is answered, nothing is applied.**
+3. **The exposure test runs.** Each run states three options, and its command and whole output
+   are quoted into the Phase D checklist:
+   - `--layout`: `separate`, unless the two sites share one IIS server;
+   - `--website-405`: `strict`, unless a `strict` run has shown the website's own non-empty HTML
+     405;
+   - `--foreign-host-400`: `refuse`, unless a `refuse` run has shown the website server's own
+     400 for a host it does not serve.
+
+   The runs are:
+   - **(a)** from inside the list, or from anywhere if there is no list: exit 0;
+   - **(b)** from the build machine, in `answer` mode: S-3 is 401, which shows the build route
+     is reachable;
+   - **(c)** from outside the list, with `--studio-expect blocked`, and `--closed` on the public
+     API's own address and on the Studio server's raw address: exit 0.
+
+   A failed probe stops go-live. An answer that no option foresees is a finding for review, not
+   a reason to edit the script or to switch an option.
+
+   About the two `accept` options:
+   - **`--website-405 accept`.** Its basis is that the admin API answers an anonymous request
+     with 401 from its fallback policy, before routing could give a 405. ISO-4's H-3 evidence:
+     "anonymous contact -> 401; anonymous apply -> 401". The empty-body test that tells the
+     admin API's routing 405 apart is a stand-in check only, because `existingResponse="Replace"`
+     on the website's site would replace a forwarded body. If GAP-37 is to be closed on a run
+     that used `accept`, that needs the owner's words and a D-NNN entry, not only ISO-6b's
+     gate 1.
+   - **`--foreign-host-400 accept`.** It needs ISO-6b's gate 1, with this server's IIS site and
+     binding list quoted. It leaves a residual, which the run prints: a second site on the
+     website's address that forwards to the admin API without keeping `Host` would pass W-H and
+     W-E.
+4. **What a failure means.**
+   - **F-1 or S-2 fails with a bare 400 on every request:** an `AllowedHosts` value is wrong or
+     malformed (ISO-4 residual; ISO-5 R2-F1).
+   - **Any W-R or W-X probe gets a 400, with or without the host-filtering text
+     (`Bad Request - Invalid Hostname`):** read it as a possible forward, and go-live stops. When
+     the text is there, the website forwarded the request to the admin API, which refused only
+     the host. The second barrier of ADR 0001 point 6 is then gone.
+   - **Any other W-R failure:** the website forwards something it must not.
+   - **S-5 fails:** the Studio host still serves a form, for example because an admin build
+     from before ISO-4 is deployed.
+   - **B fails with 403:** set `AbortRequest`.
+   - **B or C fails with a TLS failure** (for example, a certificate that names the host and not
+     the address): the address accepted the connection, so it is not closed. A TLS failure is
+     never counted as "no answer".
+   - **W-E fails:** a request with no `Host` header reaches the admin API through the website's
+     address. Fix the bindings, and propose turning `AllowEmptyHosts` off (follow-up F-ISO6-1).
+5. **The cost of a run,** from the runner's address:
+   - one contact submission against the contact limit (10 an hour);
+   - one `build-content` request against its limit;
+   - under `--layout shared`, W-H's `GET /api/v1/build/content` may also count against the admin
+     API's `build-content` limit;
+   - on a Studio entry still running an admin build from before ISO-4, S-5's contact `POST`
+     reaches the old handler's limiter.
+6. **The ISO-5 Phase D checks** (previous section) are rows of the same checklist. They belong to
+   ISO-6b:
+   - ARR and URL Rewrite installed, and the proxy on;
+   - `preserveHostHeader` set explicitly;
+   - double escaping and `useOriginalURLEncoding` verified on IIS;
+   - an early 413 during upload;
+   - the headers on 502.3 and 404.13;
+   - stripping `Cookie`;
+   - the deployed values (row 1).
+7. **The empty-`Host` residual (m-4) row.** Record the result of S-E (`residual m-4: ...`) at each
+   run.
+   - Host filtering on both APIs lets through a request with **no `Host` header, or an empty
+     one**.
+   - The exposure test probes only `HTTP/1.0` with no `Host` header: W-E judges it on the
+     website, and S-E records it on the Studio. It does not send `HTTP/1.1` with an empty
+     `Host:` header, which also passes host filtering (200 on `/health`; F-ISO4-3).
+   - So a passing W-E covers the missing header, not the empty one. Follow-up F-ISO6-1
+     (`AllowEmptyHosts` off) would cover both.
 
 ## Careers applications
 
