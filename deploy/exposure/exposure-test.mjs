@@ -166,6 +166,16 @@ function send(entry, { method, path: rawPath, host, body }, connectTo, timeoutMs
       headers["Content-Length"] = String(Buffer.byteLength(body));
     }
     const target = connectTo ?? { host: entry.hostname, port: entry.port };
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (answer.answered) answer.body = Buffer.concat(chunks).subarray(0, bodyLimit).toString("utf8");
+      resolve(answer);
+    };
     const request = (secure ? https : http).request({
       host: target.host,
       port: target.port,
@@ -179,29 +189,25 @@ function send(entry, { method, path: rawPath, host, body }, connectTo, timeoutMs
       answer.answered = true;
       answer.status = response.statusCode ?? null;
       answer.contentType = String(response.headers["content-type"] ?? "");
-      const chunks = [];
-      let size = 0;
       response.on("data", (chunk) => {
         if (size < bodyLimit) chunks.push(chunk);
         size += chunk.length;
       });
-      const finish = () => {
-        answer.body = Buffer.concat(chunks).subarray(0, bodyLimit).toString("utf8");
-        resolve(answer);
-      };
-      response.on("end", finish);
-      response.on("error", finish);
-      response.on("aborted", finish);
+      response.on("end", settle);
+      response.on("error", settle);
+      response.on("aborted", settle);
+      response.on("close", settle);
     });
-    request.setTimeout(timeoutMs, () => {
+    /* A wall-clock limit from the start, so it covers name lookup and connecting
+       too (a dropped SYN), not only an idle socket after connecting. */
+    const timer = setTimeout(() => {
       answer.error = answer.error || "timeout";
       request.destroy(new Error("timeout"));
-    });
+      settle();
+    }, timeoutMs);
     request.on("error", (error) => {
-      if (!answer.answered) {
-        answer.error = answer.error || error.code || error.message;
-        resolve(answer);
-      }
+      if (!answer.answered) answer.error = answer.error || error.code || error.message;
+      settle();
     });
     request.end(body);
   });
