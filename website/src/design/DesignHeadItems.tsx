@@ -15,7 +15,11 @@ export function DesignHeadItems({ items }: { items: HeadItem[] }) {
   }
   return (
     <>
-      {items.map((item) => (item.rel === "stylesheet" ? <link key={item.href} rel="stylesheet" href={item.href} precedence="design" /> : null))}
+      {items.map((item) =>
+        item.rel === "stylesheet" ? (
+          <link key={item.href} rel="stylesheet" href={item.href} precedence="design" integrity={item.integrity} crossOrigin={item.integrity ? "anonymous" : undefined} />
+        ) : null,
+      )}
     </>
   );
 }

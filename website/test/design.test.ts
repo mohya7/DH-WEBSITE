@@ -305,3 +305,46 @@ describe("third-party script integrity (GAP-11)", () => {
     expect(local).not.toContain("crossorigin");
   });
 });
+
+describe("third-party stylesheet integrity (GAP-11b)", () => {
+  it("every external stylesheet in a design set has a sha384 integrity, except the exempt Google Fonts CSS", async () => {
+    const sets = await import("../src/design/sets");
+    const exempt = (sets as unknown as { SRI_EXEMPT_STYLESHEETS?: string[] }).SRI_EXEMPT_STYLESHEETS;
+    expect(exempt).toEqual([sets.POPPINS]);
+    const checked: string[] = [];
+    for (const [name, set] of Object.entries(designSets)) {
+      for (const item of set.head as { rel: string; href: string; integrity?: string }[]) {
+        if (item.rel !== "stylesheet" || !/^https:\/\//.test(item.href)) continue;
+        if (exempt!.includes(item.href)) continue;
+        checked.push(item.href);
+        expect(item.integrity, `${name}: ${item.href}`).toMatch(/^sha384-[A-Za-z0-9+/]{64}$/);
+      }
+    }
+    expect(checked).toContain(sets.TABLER_ICONS);
+  });
+
+  it("the Tabler hash is the one derived for 2.44.0", async () => {
+    const sets = (await import("../src/design/sets")) as unknown as { TABLER_ICONS: string; TABLER_ICONS_INTEGRITY?: string };
+    expect(sets.TABLER_ICONS).toContain("@2.44.0");
+    expect(sets.TABLER_ICONS_INTEGRITY).toBe("sha384-mY6asDzXlnHeimHHXw8cavPeArhEcAfnCibDFiaDPex3Fudo+edh/hnT7siZz8bg");
+  });
+
+  it("DesignHeadItems renders integrity and crossorigin on the Tabler link only", async () => {
+    const { renderToString } = await import("react-dom/server");
+    const { DesignHeadItems } = await import("../src/design/DesignHeadItems");
+    const html = renderToString(
+      createElement("html", null, createElement("head", null, createElement(DesignHeadItems, { items: designSets.home.head })), createElement("body", null)),
+    );
+    const links = html.match(/<link\b[^>]*rel="stylesheet"[^>]*>/gi) ?? [];
+    const tabler = links.find((tag) => tag.includes("tabler-icons.min.css"));
+    expect(tabler).toContain('integrity="sha384-mY6asDzXlnHeimHHXw8cavPeArhEcAfnCibDFiaDPex3Fudo+edh/hnT7siZz8bg"');
+    expect(tabler).toContain('crossorigin="anonymous"');
+    const poppins = links.find((tag) => tag.includes("fonts.googleapis.com/css2"));
+    const local = links.find((tag) => tag.includes("css/tv.css"));
+    for (const tag of [poppins, local]) {
+      expect(tag).toBeDefined();
+      expect(tag).not.toContain("integrity");
+      expect(tag).not.toContain("crossorigin");
+    }
+  });
+});

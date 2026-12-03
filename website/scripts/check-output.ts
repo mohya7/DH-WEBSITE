@@ -39,6 +39,10 @@
  *     support integrity (GAP-11d). Before
  *     SRI_BLOCKING_FROM it is reported as a warning only; from that date a
  *     problem fails the build
+ *   - every external <link rel=stylesheet> (rel token, any case) carries a
+ *     sha384 integrity and crossorigin (GAP-11b), except the exact URLs in
+ *     SRI_EXEMPT_STYLESHEETS (the Poppins Google Fonts CSS). Before
+ *     STYLESHEET_SRI_BLOCKING_FROM it is a warning only; from then it fails
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -52,7 +56,7 @@ import { blockData } from "../src/content/block-data";
 import { createSite, type Site } from "../src/content/site";
 import { runtimeTracesIn } from "../src/build/strip-runtime";
 import { designFileList, designHash } from "../src/design/folder";
-import { designSets, type DesignSetName, type ScriptSlot } from "../src/design/sets";
+import { designSets, SRI_EXEMPT_STYLESHEETS, type DesignSetName, type ScriptSlot } from "../src/design/sets";
 import { parseRichText } from "@digitalhub/blocks/richtext/document";
 import { behaviorUrl, consentStyleUrl } from "../src/design/behaviors";
 import { tagManagerId } from "../src/content/tag-manager";
@@ -334,6 +338,12 @@ export function checkDesignLoading(file: string, html: string): string[] {
  */
 export const SRI_BLOCKING_FROM = "2026-11-26";
 
+/**
+ * The first day the "external stylesheet without integrity" check fails the build
+ * (GAP-11b): a new gate, so its own seven days of reporting from the expected merge date.
+ */
+export const STYLESHEET_SRI_BLOCKING_FROM = "2026-12-11";
+
 type ParsedNode = {
   tagName?: string;
   namespaceURI?: string;
@@ -377,6 +387,35 @@ function scriptElements(html: string): ScriptElement[] {
   return found;
 }
 
+/**
+ * Every HTML <link> element's attributes, in document order, read the same way as scriptElements
+ * (parse5, explicit stack, template content included). SVG has no <link>, so only HTML-namespace links count.
+ */
+function linkElements(html: string): Map<string, string>[] {
+  const found: Map<string, string>[] = [];
+  const stack: ParsedNode[] = [parse(html) as unknown as ParsedNode];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.tagName === "link" && node.namespaceURI !== SVG_NS) {
+      const attrs = new Map<string, string>();
+      for (const attr of node.attrs ?? []) if (!attrs.has(attr.name)) attrs.set(attr.name, attr.value);
+      found.push(attrs);
+    }
+    if (node.content) stack.push(node.content);
+    const children = node.childNodes ?? [];
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+  }
+  return found;
+}
+
+/**
+ * A sha384 digest is 48 bytes: exactly 64 base64 characters, no padding. The value is a
+ * whitespace-separated list; one full sha384 is enough (a stronger junk hash makes the browser refuse).
+ */
+function hasSha384(integrity: string | undefined): boolean {
+  return (integrity ?? "").split(/[\t\n\f\r ]+/).some((token) => /^sha384-[A-Za-z0-9+/]{64}$/.test(token));
+}
+
 /** A sentinel origin no real site has: a src that resolves to it is the site's own. */
 const OWN_BASE = "https://own.invalid/";
 
@@ -402,12 +441,33 @@ export function checkScriptIntegrity(file: string, html: string): string[] {
     }
     const src = attrs.get("src");
     if (src === undefined || !isExternalSrc(src)) continue;
-    // A sha384 digest is 48 bytes: exactly 64 base64 characters, no padding. The value is a
-    // whitespace-separated list; one full sha384 is enough (a stronger junk hash makes the browser refuse).
-    const tokens = (attrs.get("integrity") ?? "").split(/[\t\n\f\r ]+/);
-    const hashed = tokens.some((token) => /^sha384-[A-Za-z0-9+/]{64}$/.test(token));
+    const hashed = hasSha384(attrs.get("integrity"));
     const cors = attrs.has("crossorigin");
     if (!hashed || !cors) problems.push(`${file}: external script without integrity: ${src}`);
+  }
+  return problems;
+}
+
+/** True when href is exactly one of SRI_EXEMPT_STYLESHEETS, after URL normalisation. */
+function isExemptStylesheet(href: string): boolean {
+  let url: string;
+  try {
+    url = new URL(href, OWN_BASE).href;
+  } catch {
+    return false;
+  }
+  return SRI_EXEMPT_STYLESHEETS.some((exempt) => new URL(exempt).href === url);
+}
+
+/** Every external <link rel=stylesheet> must carry a sha384 integrity and crossorigin, unless exempt by exact URL (GAP-11b). */
+export function checkStylesheetIntegrity(file: string, html: string): string[] {
+  const problems: string[] = [];
+  for (const attrs of linkElements(html)) {
+    const rel = (attrs.get("rel") ?? "").toLowerCase().split(/[\t\n\f\r ]+/);
+    if (!rel.includes("stylesheet")) continue;
+    const href = attrs.get("href");
+    if (href === undefined || !isExternalSrc(href) || isExemptStylesheet(href)) continue;
+    if (!hasSha384(attrs.get("integrity")) || !attrs.has("crossorigin")) problems.push(`${file}: external stylesheet without integrity: ${href}`);
   }
   return problems;
 }
@@ -546,6 +606,18 @@ function main(): void {
     console.warn(`Script integrity: ${integrity.warnings.length} external script(s) without integrity (a warning until ${SRI_BLOCKING_FROM}):\n  ${integrity.warnings.join("\n  ")}`);
   } else if (integrity.failures.length === 0) {
     console.log(`Script integrity: every external script carries a sha384 integrity and crossorigin (${integrity.mode === "warn" ? `warning only until ${SRI_BLOCKING_FROM}` : "blocking"}).`);
+  }
+
+  const styles = integrityOutcome(
+    html.flatMap((file) => checkStylesheetIntegrity(file.path, file.html)),
+    new Date().toISOString().slice(0, 10),
+    STYLESHEET_SRI_BLOCKING_FROM,
+  );
+  report.problems.push(...styles.failures);
+  if (styles.warnings.length > 0) {
+    console.warn(`Stylesheet integrity: ${styles.warnings.length} external stylesheet(s) without integrity (a warning until ${STYLESHEET_SRI_BLOCKING_FROM}):\n  ${styles.warnings.join("\n  ")}`);
+  } else if (styles.failures.length === 0) {
+    console.log(`Stylesheet integrity: every external stylesheet carries a sha384 integrity and crossorigin, apart from the exact exempt URLs (${styles.mode === "warn" ? `warning only until ${STYLESHEET_SRI_BLOCKING_FROM}` : "blocking"}).`);
   }
 
   if (report.problems.length > 0) {

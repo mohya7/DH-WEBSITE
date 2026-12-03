@@ -334,3 +334,66 @@ describe("external script integrity check, SVG and depth (GAP-11d)", () => {
     ]);
   });
 });
+
+describe("external stylesheet integrity check (GAP-11b)", async () => {
+  const mod = (await import("../scripts/check-output")) as unknown as {
+    checkStylesheetIntegrity: (file: string, html: string) => string[];
+    STYLESHEET_SRI_BLOCKING_FROM: string;
+  };
+  const check = (html: string) => (typeof mod.checkStylesheetIntegrity === "function" ? mod.checkStylesheetIntegrity("a.html", html) : ["checkStylesheetIntegrity is not exported"]);
+  const full = "sha384-mY6asDzXlnHeimHHXw8cavPeArhEcAfnCibDFiaDPex3Fudo+edh/hnT7siZz8bg";
+  const bad = (tag: string, href = "https://cdn.example/x.css") => expect(check(page(tag)), tag).toEqual([`a.html: external stylesheet without integrity: ${href}`]);
+  const good = (tag: string) => expect(check(page(tag)), tag).toEqual([]);
+  const poppins = "https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap";
+
+  it("rejects bare external stylesheets and accepts them with sha384 and crossorigin", () => {
+    for (const href of ["https://cdn.example/x.css", "http://cdn.example/x.css", "//cdn.example/x.css"]) {
+      bad(`<link rel="stylesheet" href="${href}">`, href);
+      good(`<link rel="stylesheet" href="${href}" integrity="${full}" crossorigin="anonymous">`);
+    }
+    bad(`<link rel="stylesheet" href="https://cdn.example/x.css" integrity="${full}">`);
+    bad('<link rel="stylesheet" href="https://cdn.example/x.css" integrity="sha256-abc" crossorigin="anonymous">');
+    bad(`<link rel="stylesheet" href="https://cdn.example/x.css" integrity="${full.slice(0, -1)}" crossorigin="anonymous">`);
+    good(`<link rel="stylesheet" href="https://cdn.example/x.css" integrity="sha512-abc ${full}" crossorigin="anonymous">`);
+  });
+
+  it("parses links as a browser does", () => {
+    bad('<LINK REL="Stylesheet" HREF="https://cdn.example/x.css">');
+    bad('<link rel="alternate stylesheet" href="https://cdn.example/x.css">');
+    bad("<link rel='stylesheet' href='https://cdn.example/x.css'>");
+    bad("<link rel=stylesheet href=https://cdn.example/x.css>");
+    bad('<link data-x="a>b" rel="stylesheet" href="https://cdn.example/x.css">');
+    bad('<link rel="stylesheet" href=" https://cdn.example/x.css">', " https://cdn.example/x.css");
+    bad('<link rel="stylesheet" href="\\\\cdn.example/x.css">', "\\\\cdn.example/x.css");
+    good('<link rel="stylesheet" href="\\cdn.example/x.css">');
+    bad('<link rel="stylesheet" href="https:&#x2F;&#x2F;cdn.example/x.css">');
+    bad(`<link rel="stylesheet" href="https://cdn.example/x.css?crossorigin" integrity="${full}">`, "https://cdn.example/x.css?crossorigin");
+    bad(`<link rel="stylesheet" href="https://cdn.example/x.css" data-crossorigin="anonymous" integrity="${full}">`);
+  });
+
+  it("exempts exactly the Poppins URL and nothing near it", () => {
+    good(`<link rel="stylesheet" href="${poppins.replace("&", "&amp;")}">`);
+    for (const href of [
+      "https://fonts.googleapis.com/css2?family=Roboto&display=swap",
+      poppins.replace("https:", "http:"),
+      "https://fonts.googleapis.com/css?family=Poppins",
+      poppins.replace("fonts.googleapis.com", "evil.example"),
+    ]) bad(`<link rel="stylesheet" href="${href.replace("&", "&amp;")}">`, href);
+  });
+
+  it("leaves other rels and the site's own stylesheets alone", () => {
+    good('<link rel="preconnect" href="https://cdn.example"><link rel="icon" href="https://cdn.example/i.png">');
+    good('<link rel="stylesheet" href="/design/abc/css/shared.css"><link rel="stylesheet" href="/behaviors/consent.1.css"><link rel="stylesheet" href="">');
+  });
+
+  it("has its own blocking date, separate from the script gate", () => {
+    expect(mod.STYLESHEET_SRI_BLOCKING_FROM).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(mod.STYLESHEET_SRI_BLOCKING_FROM >= "2026-12-11").toBe(true);
+    expect(SRI_BLOCKING_FROM).toBe("2026-11-26");
+    const problems = check(page('<link rel="stylesheet" href="https://cdn.example/x.css">'));
+    const date = mod.STYLESHEET_SRI_BLOCKING_FROM;
+    const prev = new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10);
+    expect(integrityOutcome(problems, prev, date).exitCode).toBe(0);
+    expect(integrityOutcome(problems, date, date).exitCode).toBe(1);
+  });
+});
