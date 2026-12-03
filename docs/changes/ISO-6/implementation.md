@@ -27,7 +27,7 @@ attribution trailer. Nothing is pushed.
 Scope diff so far (C-1.7; there is no `ISO6_BASE` yet, because there has been no rebase):
 
 ```
-$ git diff --name-only 7e22fde..af556f3
+$ git diff --name-only 7e22fde..02f6fe8
 deploy/allow-list/studio-ipsecurity.config.template
 deploy/allow-list/studio-security-group.template.json
 deploy/exposure/exposure-test.d.mts
