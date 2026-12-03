@@ -802,7 +802,7 @@ scratchpad and is not committed.
 
 **R-3's failed W probes, with their status (70 of 71):**
 
-- **401 `application/problem+json`:** 56 W-R probes, and these W-X probes:
+- **401 `application/problem+json`:** 58 W-R probes (57 `unauthorized`, and `GET api/v1/build/content`; corrected in round 2, m-2), and these W-X probes:
   - `GET /api/v1/auth/me`;
   - `GET /api/v1/build/content`;
   - `GET /media/exposure-test-missing.webp`;
@@ -990,7 +990,7 @@ At the head after c6, `npx tsc -b` exited 0 and `npm test` passed 182 of 182.
 >   405.
 > - F-ISO4-3 is folded in as wording only: the test probes HTTP/1.0 with no `Host`.
 >
-> Merge after ISO-4 (#92), on a different day, with `git rebase --onto <S> b521398 change/ISO-6`.
+> Rebased on ISO-4's merge `df11307`. ISO-4 merged on 3 December 2026, so ISO-6 merges on a later day (ISO-4 C-12). Also proposed: F-ISO6-3 (Semgrep roots to include `deploy/`).
 >
 > 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
@@ -1067,5 +1067,284 @@ the session scratchpad, which is not committed.
 Nothing here says or implies that GAP-37, ISO-6, the allow-list or "the build machine on the
 list" is met (C-10). "Done locally" means the simulation and the stand-ins, and those are evidence
 for the script and the route list only.
+
+
+## Test round 1: CHANGES NEEDED, and the answers (developer, round 2)
+
+The finding numbers refer to `docs/changes/ISO-6/test-report.md`, Round 1. That file is the
+tester's record. It is left untracked here, and the orchestrator commits it. This is the first of
+the two allowed test returns.
+
+### Step 0: the C-10 merge-time rebase onto `df11307`
+
+The owner merged ISO-4 ("Yes, merge #92"), squash-merged as `df11307` on
+`origin/rebuild/dotnet-platform`. Base CI, Security and Workflow lint passed on that commit,
+according to the orchestrator.
+
+```
+$ git fetch origin
+$ git log --oneline -1 origin/rebuild/dotnet-platform
+df11307 ISO-4: The admin API drops the public form routes and answers only on its own host (#92)
+$ git diff --stat b521398 df11307          (empty: the trees are identical)
+$ git rebase --onto df11307 b521398 change/ISO-6
+Successfully rebased and updated refs/heads/change/ISO-6.
+$ git merge-base change/ISO-6 origin/rebuild/dotnet-platform
+df11307 ISO-4: The admin API drops the public form routes and answers only on its own host (#92)
+```
+
+**`ISO6_BASE` = `df11307`.** It is now `origin/rebuild/dotnet-platform`, so M-e's rebase is done.
+`git log --oneline df11307..change/ISO-6` lists only ISO-6's commits. The gate-2 scope diff is now
+`df11307...HEAD`.
+
+| Before (on `b521398`) | After (on `df11307`) | Commit |
+|---|---|---|
+| `0c84b43` | `aef0aca` | Records |
+| `4ced032` | `43582ab` | c1 (red) |
+| `edfa921` | `9aeed94` | c2 |
+| `9665658` | `ff2c8e2` | Run 1 record |
+| `7f673b0` | `f9824d5` | c2 timeout fix |
+| `1725559` | `f64a818` | Run 1 record |
+| `2626bef` | `f0e1a4d` | Run 1 record |
+| `c1a1f00` | `92de17f` | c3 (red) |
+| `95fbe31` | `68521cc` | c4 |
+| `4e04cd3` | `c9ed296` | c5 |
+| `56abc59` | `cfb3c02` | c6 |
+| `7ac61c4` | `1e8497e` | Run 2 record |
+
+The SHAs earlier in this file are the old ones; this table maps them.
+
+The round 2 commits, on top of these:
+
+| SHA | Subject |
+|---|---|
+| `cfd887f` | ISO-6: Add failing tests for TLS failures and unsendable route templates (red) |
+| `caddac8` | ISO-6: Count a TLS failure as an answer, and refuse unsendable route templates |
+| this file's commit | ISO-6: Record test round 1's answers |
+
+```
+$ git diff --name-only df11307...HEAD
+api/tests/DigitalHub.Api.Tests/ExposureRouteListTests.cs
+deploy/README.md
+deploy/allow-list/studio-ipsecurity.config.template
+deploy/allow-list/studio-security-group.template.json
+deploy/exposure/admin-routes.json
+deploy/exposure/exposure-test.d.mts
+deploy/exposure/exposure-test.mjs
+deploy/local-two-hosts/allow-list-gate.d.mts
+deploy/local-two-hosts/allow-list-gate.mjs
+deploy/local-two-hosts/sim-env.ts
+deploy/local-two-hosts/start.ts
+docs/changes/ISO-6/implementation.md
+docs/changes/ISO-6/plan-approval.md
+docs/changes/ISO-6/plan-review.md
+docs/changes/ISO-6/plan.md
+docs/security-deployment.md
+studio/test/exposure.test.ts
+studio/tsconfig.node.json
+```
+
+These are exactly the 4.1 files plus the records. That held before round 2's fixes (on
+`1e8497e`), and it still holds after them, because round 2 touches only those files.
+
+### M-1 (Major): a TLS failure counted as "no answer". Fixed, failing test first
+
+**Where the fix fits the plan.** Plan 3.1 already defines "No answer" as "connection refused, reset
+or closed with no status line, or the timeout". The script did not follow that definition, so the
+fix brings it into line. It needs no plan change.
+
+The new tests are **assertions inside existing cases**, as C-5.3 did for T-16. No case is added,
+so the counts stay 58 Vitest cases and 182 in all, as C-5 fixes them.
+
+- **T-6, cases "a listener answering 403 fails" and "a listener answering 200 fails".** Each case
+  also runs blocked mode against an `https` stand-in at `https://studio.localhost`. It asserts:
+  - the stand-in accepted the connection;
+  - `ok` is false;
+  - both B probes fail, with a reason naming TLS.
+- **T-8, case "a listener fails".** It also runs `--closed https://127.0.0.1:<port>` against the
+  `https` stand-in, whose certificate names `studio.localhost` and not the address. That is the
+  tester's step 2. It asserts:
+  - the stand-in accepted the connection;
+  - `ok` is false;
+  - only C fails, with a reason naming TLS.
+- **The `https` stand-in** uses a throwaway self-signed P-256 certificate, made at test time with
+  `node:crypto` and a short DER encoder in the test file. No key or certificate is committed, and
+  no `openssl` binary is needed. Nothing trusts the certificate, so the runner gives up during the
+  handshake, after the server has accepted TCP and sent its certificate.
+
+**Red, at `cfd887f`:**
+
+```
+$ npx tsc -b                                                  (exit 0)
+$ npx vitest run test/exposure.test.ts --reporter=verbose     (exit 1)
+ × T-6 blocked mode passes only when the Studio gives no HTTP answer: a listener answering 403 fails
+ × T-6 blocked mode passes only when the Studio gives no HTTP answer: a listener answering 200 fails
+ × T-8 --closed: a listener fails
+ × T-11 refuses bad arguments before sending anything: an entry whose template starts with /
+AssertionError: expected true to be false // Object.is equality      (T-6 at line 288, T-8 at line 319: tlsRun.ok)
+AssertionError: expected undefined to be an instance of Error        (T-11, m-4, line 399)
+      Tests  4 failed | 54 passed (58)
+```
+
+Each fails on its own new assertion. The "stand-in accepted the connection" assertion comes first,
+and it passed.
+
+**Fix, in `caddac8` (`deploy/exposure/exposure-test.mjs`):**
+
+- `isSilent(answer)` is true only for these errors: `ECONNREFUSED`, `ECONNRESET`, `ECONNABORTED`,
+  `EPIPE`, `ETIMEDOUT`, the script's own timeout, and a close with no status line.
+- B, C, W-H and W-E pass "no answer" only when `isSilent` holds. Any other failure fails the probe,
+  P-5. On `https` the reason reads `TLS failure after the server accepted the connection (<code>):
+  not "no answer"`. On `http` it says the failure was not a refusal, reset, close or timeout.
+- A reset still counts as silence, whether or not TLS had finished. That keeps IIS
+  `denyAction="AbortRequest"` over `https` and the gate stand-in (ECONNRESET) working as before.
+- TLS now checks the certificate against the entry's host name, whatever address it connects to.
+  It sends no SNI for an IP-address origin: RFC 6066, and Node's DEP0123 warning, which the first
+  check printed.
+- `deploy/README.md` and runbook row 4 now say what "no answer" means, and that a TLS failure on B
+  or C means the address accepted the connection.
+
+**Green, at `caddac8`:**
+
+```
+$ npx tsc -b                                                  (exit 0)
+$ npx vitest run test/exposure.test.ts --reporter=verbose     (exit 0)   Tests  58 passed (58)   (58 cases marked passed, 0 failed)
+$ npm test                                                    (exit 0)   Tests  182 passed (182)
+```
+
+A scratch check (scratchpad, not committed) ran blocked mode with `--closed https://` against an
+`http` listener and against a port with nothing listening:
+
+```
+B / pass - no answer
+B /api/v1/auth/me pass - no answer
+C / fail - TLS failure after the server accepted the connection (EPROTO): not "no answer"
+C / pass - no answer
+```
+
+**On the real stack, the simulation re-run with the fixed script.**
+
+Before the run:
+
+- `iso5-l0.sh` printed `L0: CLEAR`.
+- `netstat` showed 4261 to 4266 free.
+
+The launcher, `node deploy/local-two-hosts/start.ts --reset-e2e --no-build` (PID 46844):
+
+- reused run 2's builds, because the tree is unchanged since then;
+- reset `_E2e`;
+- printed the ready lines.
+
+| Run | Command (as in 5.2) | Exit | Result |
+|---|---|---|---|
+| R-2 | inside, `--closed http://127.0.0.1:4266` | 0 | `exposure: 87 probes, 0 failed`; `residual m-4: 400` |
+| R-3 | entries swapped | 1 | `exposure: 86 probes, 82 failed` |
+| R-5 | gate `--allow 127.0.0.2` on 4266; blocked mode | 0 | `B: 2 probes, 0 failed`. The gate's reset is still silence |
+| R-5 | the same gate; answer mode | 1 | `exposure: 86 probes, 6 failed`: S-1 to S-5, each `no HTTP answer (ECONNRESET)` |
+| R-6 | `--closed http://127.0.0.1:4263` | 1 | `C: 1 probes, 1 failed` |
+| New | `--closed https://127.0.0.1:4263` (a TLS client against the public API's plain-`http` port) | 1 | `FAIL C GET / ... reason=TLS failure after the server accepted the connection (EPROTO): not "no answer"`. The old script would have passed this probe |
+
+R-8 then stopped only the gate task and the launcher's tree (`taskkill //PID 46844 //T //F`),
+terminating 38776, 28868, 12684, 8020, 47400, 37068, 13776 and 46844. Afterwards `netstat` showed
+4261 to 4266 free (exit 1). R-4 and R-7 were not repeated, because nothing they exercise changed.
+
+### m-1 (Minor): the timeout fix `7f673b0` (now `f9824d5`) had no failing test first
+
+This is recorded as it happened:
+
+- The fix went in after c2, outside the approved c1 to c6 order.
+- It was reported in this file before the fix (run 1, "Found after c2, reported before the fix").
+- It was **not** taken to the tech lead as a stop first, and it had **no failing test before
+  it**.
+- That departs from P-4 and from gate 1's "a state that neither file foresees is a stop". It is
+  put to gate 2 for its ruling.
+
+**A test for the connect or lookup timeout is not added.** The fix changed only the phase before
+the socket connects: name lookup, and a SYN that is dropped. A deterministic unit test of that
+phase would need one of two things:
+
+- a hook to replace the DNS lookup, which means a new option or export: an interface change the
+  plan does not list;
+- an address that drops packets, which depends on the network.
+
+The idle-socket timeout, after the connection is made, already worked before the fix, so a silent
+stand-in cannot tell the old code from the new.
+
+So no test is added. Fitting one into an existing case would test only the idle path, and would
+look like more cover than it gives. Two pieces of evidence remain:
+
+- run 1's scratch reproduction: a stubbed lookup showed no timeout within 2000 ms before the fix;
+- the tester's measurement: 255 ms for a run with a hanging `--closed` at `--timeout-ms 200`.
+
+### m-2 (Minor): R-3's 401 count. Corrected
+
+The C-7 list under run 2's R-3 now reads **58 W-R probes**: 57 `unauthorized`, and
+`GET api/v1/build/content`. Recounted from run 2's R-3 detail output, 58 W-R probes got 401 and 6
+W-X probes did. With login (400), logout (204) and `/health` (200), that makes 61 of 61. C-7's
+conclusions do not change: no admin 404, and no 405.
+
+### m-3 (Minor): CI's Semgrep does not scan `deploy/`. Recorded as a follow-up
+
+- **Proposed follow-up F-ISO6-3:** add `deploy` to `run-semgrep.sh`'s roots, and to its golden copy
+  `run-semgrep.expected.sh`. That is a security-workflow change, so it is outside ISO-6, and no
+  workflow is changed here.
+- Until then, M-d's "Semgrep `0 new`" covers `api`, `website`, `studio`, `packages` and
+  `.github/security`, **not `deploy/`**.
+- The tester's local scan of `deploy/`, with the same packs, gave 0 results, against
+  `1e8497e`'s code.
+
+### m-4 (Minor): a route-list template the client cannot send. Fixed, with a test
+
+- **Test:** T-11's case "an entry whose template starts with /" also checks the route list
+  `[{"method":"GET","template":"api/v1/x y"}]`. No case is added. It is red at `cfd887f`, as
+  quoted above.
+- **Fix (`caddac8`):** `parseArgs` rejects any entry whose filled path holds a character outside
+  printable ASCII without a space, with the message `route list <file>: entry <n> has template
+  <template>, which cannot be sent as a request path`. The command exits 2, before any request is
+  sent.
+- **Green:** 58 of 58 at `caddac8`.
+- None of the 61 committed templates is affected: T-13 is green.
+
+### The tester's notes
+
+- **N-1** (F-ISO4-3's scope) is for gate 2.
+- **N-2** (the records commit has no body) is left as it is. Rewriting it would change shared
+  history.
+- **N-3** (Vite's `/api` prefix is case-sensitive) was already carried to ISO-6b.
+- **N-4** is answered with one line in `deploy/README.md`'s owner steps: after the simulation,
+  rebuild the website before the next local end-to-end run.
+
+### Checks re-run in round 2
+
+| Check | Result |
+|---|---|
+| `npx tsc -b` (Studio) | exit 0 |
+| `npx vitest run test/exposure.test.ts` | 58 passed (red 4 of 58 at `cfd887f`) |
+| `npm test` (Studio) | 182 passed |
+| `dotnet build DigitalHub.slnx -c Release` | 13 warnings (the same 13), 0 errors |
+| X-1, after `L0: CLEAR` | 1 of 1 passed on `df11307` |
+| The full admin suite | Not re-run. No .NET file changed in round 2, and `git diff b521398 df11307` is empty, so run 2's 637 of 637 on the same tree stands. CI `api` (M-b) runs it again |
+| R-2, R-3, R-5, R-6, and the new `https` `--closed` probe | As in the table above |
+| `npm audit` | Not re-run. No dependency changed |
+| Semgrep, gitleaks, actionlint | Not run locally. CI's Security and Workflow lint (M-d) run them. For Semgrep and `deploy/`, see m-3 |
+
+### Hand-offs: changes since run 2
+
+- The hand-offs in run 2's "Hand-offs (C-9)" stand.
+- **New:** follow-up F-ISO6-3 (Semgrep roots, m-3) is proposed.
+- **Changed:** the draft pull request description's merge line now reads: "Rebased on ISO-4's merge `df11307`; ISO-4 merged on 3 December 2026, so ISO-6 merges on a later day (ISO-4 C-12)", and it names F-ISO6-3.
+  and ISO-6 already sits on `df11307`. That line now reads: "Rebased on ISO-4's merge `df11307`;
+  ISO-4 merged on 3 December 2026, so ISO-6 merges on a later day (ISO-4 C-12)."
+
+### Coverage rows changed in round 2
+
+| Item | Source | Status | Evidence |
+|---|---|---|---|
+| "From outside the list, the Studio host does not answer": probe B, and the public API's address closed (probe C), cannot pass on a TLS failure | Plan 3.1 "No answer"; P-5; test round 1 M-1 | Fixed; the probe and the stand-in only, and the proof still moves to ISO-6b, Phase D | T-6 and T-8 TLS assertions red at `cfd887f`, green at `caddac8`; R-6's `https` probe on the simulation |
+| An unsendable route template is a usage error, exit 2, before any request | Plan 3.1; P-5; test round 1 m-4 | Fixed | T-11 case 16, red at `cfd887f`, green at `caddac8` |
+| `--timeout-ms` covers connecting and name lookup | Run 1's finding; test round 1 m-1 | Fixed in `f9824d5`; no unit test (the reason is in m-1); for gate 2 | Run 1's scratch reproduction; the tester's measurement of 255 ms |
+| Semgrep covers `deploy/` | Test round 1 m-3 | Moved: proposed follow-up F-ISO6-3 (a security-workflow change) | The tester's local scan: 0 results |
+
+Every other row of run 2's coverage table stands. Where those rows quote SHAs, the mapping table
+above converts them.
 
 Status: READY FOR TEST
