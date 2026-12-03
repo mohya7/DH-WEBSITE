@@ -18,6 +18,8 @@
 | Records | C-1.1 | `7e22fde` | ISO-6: Plan (already on the branch before this run) |
 | c1 (red) | 5.0 step 2 | `7755c18` | ISO-6: Add failing tests for the exposure test, the gate and the simulation settings |
 | c2 | 5.0 step 2 | `02f6fe8` | ISO-6: Add the exposure test, the allow-list gate stand-in and the simulation settings |
+| c2, fix | 5.0 step 2 | `af556f3` | ISO-6: Make --timeout-ms cover connecting, not only an idle socket (see "Found after c2") |
+| Record | — | `9fcab23`, and the commit that adds this update | ISO-6: Record c1 and c2, and the pause before c3 |
 
 Each commit staged exact paths (B-5), has the `ISO-6:` prefix, a body that says why, and the
 attribution trailer. Nothing is pushed.
@@ -25,7 +27,7 @@ attribution trailer. Nothing is pushed.
 Scope diff so far (C-1.7; there is no `ISO6_BASE` yet, because there has been no rebase):
 
 ```
-$ git diff --name-only 7e22fde..HEAD
+$ git diff --name-only 7e22fde..af556f3
 deploy/allow-list/studio-ipsecurity.config.template
 deploy/allow-list/studio-security-group.template.json
 deploy/exposure/exposure-test.d.mts
@@ -35,9 +37,12 @@ deploy/local-two-hosts/allow-list-gate.mjs
 deploy/local-two-hosts/sim-env.ts
 studio/test/exposure.test.ts
 studio/tsconfig.node.json
-$ git diff --stat 7e22fde..HEAD | tail -1
+$ git diff --stat 7e22fde..02f6fe8 | tail -1
  9 files changed, 1590 insertions(+), 1 deletion(-)
 ```
+
+`af556f3` changes only `deploy/exposure/exposure-test.mjs`; the record commits add only
+`docs/changes/ISO-6/implementation.md`.
 
 No file under `api/src`, `website/`, `studio/src`, `studio/e2e`, `.github`, and no lockfile or
 migration changed (C-12). `studio/e2e/env.ts` is imported by `sim-env.ts` and not edited.
@@ -90,8 +95,10 @@ The only file in ISO-6's 4.1 is `docs/security-deployment.md`, which is c6's and
 gate 2 (C-1.5). `studio/e2e/env.ts` is ISO-4's and is only imported here (gate 1 checked the
 exports at `d679abc`).
 
+`gh pr list --state open --json number,files` (exit 0), summarised by pull request (record folders
+shortened to `*`); the full file lists hold no 4.1 path:
+
 ```
-$ gh pr list --state open --json number,files       (exit 0)
 #90: docs/changes/GAP-11b/*, website/scripts/check-output.ts, website/src/design/DesignHeadItems.tsx,
      website/src/design/sets.ts, website/test/design.test.ts, website/test/output.test.ts
 #89: .github/security/gate.test.mjs, .github/security/run-npm-audit.expected.sh,
@@ -101,6 +108,9 @@ $ gh pr list --state open --json number,files       (exit 0)
 #88: docs/changes/D-001-triage/*, website/test/screenshot-parity.test.ts,
      website/tools/screenshot-parity/diff.mjs
 #60: studio/e2e/redirects.spec.ts
+```
+
+```
 $ git branch -a | grep -i "gap-23\|route"
   remotes/origin/change/GAP-REACT-ROUTER
 ```
@@ -131,7 +141,8 @@ Not yet written (later commits, after the rebase): `deploy/exposure/admin-routes
 - **Options and usage errors.** `--website`, `--studio` (required), `--website-connect`,
   `--studio-connect`, `--studio-expect answer|blocked`, `--layout separate|shared`,
   `--website-405 strict|accept`, `--foreign-host-400 refuse|accept`, `--closed` (repeatable),
-  `--routes`, `--timeout-ms` (default 5000). Every rule in 3.1's list throws a usage error before
+  `--routes`, `--timeout-ms` (default 5000, a wall-clock limit per probe from before connecting,
+  since `af556f3`). Every rule in 3.1's list throws a usage error before
   anything is sent, the route list included (missing or unreadable, not JSON, not an array, empty,
   an entry without string `method` and `template`, a method outside the five, a leading `/`). A
   route-list message names the file and the rule, and no entry text beyond the method or template.
@@ -158,8 +169,8 @@ Not yet written (later commits, after the rebase): `deploy/exposure/admin-routes
     run (S-2 or S-3). A 400 carrying the host-filtering text is named as such.
   - F-1: 400 `validation_failed` or 429 `rate_limited` problem JSON. F-2: 400 `text/html` with
     `data-code="invalid_form"`. F-3 and F-4: 404 `not_found` problem JSON.
-  - S-1: 200 `text/html`. S-2: 401 `unauthorized`. S-3: 401 problem JSON (the build route's
-    `Problem(...)` carries no `code`, `BuildContentController.cs:31-32`). S-4: 400, 404 or 421,
+  - S-1: 200 `text/html`. S-2: 401 `unauthorized`. S-3: 401 problem JSON, with no particular `code`
+    required (the build route answers with `Problem(...)`, `BuildContentController.cs:31-32`). S-4: 400, 404 or 421,
     never the admin 401, never 405. S-5: the admin 401, or 404 or 405 with no form answer.
   - S-E is recorded, not judged: `residual m-4: <status or no answer>`. B and C pass only on no
     answer; any status fails, 403 included.
@@ -237,12 +248,71 @@ written.
 ```
 $ npx tsc -b                                                     (exit 0)
 $ npx vitest run test/exposure.test.ts --reporter=verbose        (exit 1)
- ✓ T-6 blocked mode passes only when the Studio gives no HTTP answer: no listener passes
- ✓ T-8 --closed: no listener passes
- ✓ A-1 the Studio's web.config has no IP restriction while O-13 is open
- × every other case (54)
  Test Files  1 failed (1)
       Tests  54 failed | 3 passed (57)
+```
+
+The outcome per test (5.2 check 3), from the verbose output, with the file and describe prefix and
+the timings removed (Vitest shortens long names with `…`):
+
+```
+× T-1 passes against a website that reaches only the two forms and a Studio that refuses the website host
+× T-2 fails when the website lets an admin route through: 401 problem JSON
+× T-2 fails when the website lets an admin route through: 200 JSON
+× T-2 fails when the website lets an admin route through: 200 text/html (an SPA fallback)
+× T-2 fails when the website lets an admin route through: the admin API's host-filtering 400
+× T-2 fails when the website lets an admin route through: the admin API's routing 405 with an emp…
+× T-3 fails when the contact form does not reach the public API
+× T-3 fails when the apply form does not reach the public API
+× T-4 fails when the Studio answers the website's host
+× T-5 fails when the Studio host does not answer in answer mode
+✓ T-6 blocked mode passes only when the Studio gives no HTTP answer: no listener passes
+× T-6 blocked mode passes only when the Studio gives no HTTP answer: a listener answering 403 fails
+× T-6 blocked mode passes only when the Studio gives no HTTP answer: a listener answering 200 fails
+× T-7 fails when a request with no Host reaches an admin answer through the website
+✓ T-8 --closed: no listener passes
+× T-8 --closed: a listener fails
+× T-9 sends no credentials and no valid form
+× T-10 never follows a redirect
+× T-11 refuses bad arguments before sending anything: no --website
+× T-11 refuses bad arguments before sending anything: no --studio
+× T-11 refuses bad arguments before sending anything: the same host for both
+× T-11 refuses bad arguments before sending anything: an ftp: origin
+× T-11 refuses bad arguments before sending anything: --website-connect without a port
+× T-11 refuses bad arguments before sending anything: an unknown option
+× T-11 refuses bad arguments before sending anything: --layout both
+× T-11 refuses bad arguments before sending anything: --website-405 maybe
+× T-11 refuses bad arguments before sending anything: --foreign-host-400 maybe
+× T-11 refuses bad arguments before sending anything: a route list that does not exist
+× T-11 refuses bad arguments before sending anything: a route list that is not JSON
+× T-11 refuses bad arguments before sending anything: a route list that is not an array
+× T-11 refuses bad arguments before sending anything: an empty route list
+× T-11 refuses bad arguments before sending anything: an entry with no template
+× T-11 refuses bad arguments before sending anything: an entry whose method is not one of the…
+× T-11 refuses bad arguments before sending anything: an entry whose template starts with /
+× T-12 fills route parameters and keeps each route's method
+× T-14 the website's 405 is a refusal only when the runner accepts it, and only in the website's shape: strict (the default) fails on the 405
+× T-14 the website's 405 is a refusal only when the runner accepts it, and only in the website's shape: --website-405 accept passes the website…
+× T-14 the website's 405 is a refusal only when the runner accepts it, and only in the website's shape: --website-405 accept still fails a GET
+× T-15 the layout is the runner's choice: separate (the default) fails W-H
+× T-15 the layout is the runner's choice: --layout shared passes the Studio's own…
+× T-15 the layout is the runner's choice: --layout shared still fails 200 JSON
+× T-16 a website server's 400 for a host it does not serve is a refusal only when the runner accepts it: refuse (the default) fails W-H and W-E,…
+× T-16 a website server's 400 for a host it does not serve is a refusal only when the runner accepts it: --foreign-host-400 accept passes them a…
+× T-17 the command exits 2 and sends nothing on a usage error
+× T-18 the Studio host does not serve the forms, whichever way ISO-4's 404-or-405 ruling goes: contact answered 400 validation_failed …
+× T-18 the Studio host does not serve the forms, whichever way ISO-4's 404-or-405 ruling goes: apply answered 400 invalid_form fails
+× T-18 the Studio host does not serve the forms, whichever way ISO-4's 404-or-405 ruling goes: both answered 405 with an empty body pa…
+× T-18 the Studio host does not serve the forms, whichever way ISO-4's 404-or-405 ruling goes: both answered 404 with an empty body pa…
+× G-1 drops a connection from an unlisted address without answering
+× G-2 forwards a listed address, and every address when off
+× G-3 listens and forwards on loopback only
+× L-1 gives each process only its own host and the end-to-end catalog
+× L-2 refuses a catalog other than DigitalHubContent_E2e
+× L-3 the launcher's reset names only DigitalHubContent_E2e
+× L-4 the launcher does not start without --reset-e2e
+✓ A-1 the Studio's web.config has no IP restriction while O-13 is open
+× A-2 the allow-list templates hold placeholders only and deny without answering
 ```
 
 That is the 5.0 table's c1 column exactly: the two "no listener passes" controls and A-1 green,
@@ -267,7 +337,7 @@ everything else red. Every failure is an `AssertionError` on the test's own asse
 | L-3 | `expected '' to contain 'DROP DATABASE [DigitalHubContent_E2e]'` |
 | A-2 | `...studio-ipsecurity.config.template: expected false to be true` (no template) |
 
-**c2 (`02f6fe8`), green:**
+**c2 (`02f6fe8`), green, and again at `af556f3`:**
 
 ```
 $ npx tsc -b                                                     (exit 0)
@@ -279,7 +349,9 @@ $ npm test                                                       (exit 0)
       Tests  181 passed (181)
 ```
 
-181 = 124 + 57, as 5.2 check 4 expects on c2. No other test changed.
+The same four results at both commits. In each verbose output every one of the 57 cases above is
+marked passed: `grep -cE '^ +✓ '` counts 57 and `grep -cE '^ +× '` counts 0, at `02f6fe8` and at
+`af556f3`. 181 = 124 + 57, as 5.2 check 4 expects on c2. No other test changed.
 
 **Check 5, `npm audit --audit-level=high`:** the first attempt failed to reach the registry
 (`npm error audit endpoint returned an error`, exit 1), which is not a finding. The one retry:
@@ -319,6 +391,46 @@ exposure: 27 probes, 1 failed
 exit 1
 ```
 
+## Found after c2, reported before the fix
+
+`send()` used `request.setTimeout`, which Node arms only after the socket has connected. The raw
+no-`Host` sender already used a wall-clock timer. So on a dropped SYN or a stalled name lookup (the
+security-group drop that probes B and C exist for in Phase D), an HTTP probe would have waited for
+the operating system's connect timeout, not `--timeout-ms`. The verdict would still have been "no
+answer", so no pass or fail could change; the option was not honoured. No planned case exercises a
+timeout, so the 57 cases could not see it.
+
+Shown in a scratch script (scratchpad, not committed; the name lookup is stubbed out, so nothing
+left the machine):
+
+```
+http.request({ host: "exposure.invalid", agent: false, lookup() {} }) with request.setTimeout(300, ...)
+$ node to.mjs
+no timeout within 2000 ms
+```
+
+Fix, `af556f3`: `send()` starts a wall-clock timer before the request, as `sendWithoutHost` does.
+Checked by another scratch script with a listener that accepts and never answers, at
+`--timeout-ms 200` in blocked mode:
+
+```
+$ node to2.mjs
+probes 21 elapsed 4365 ms errors [ 'none' ]
+```
+
+21 probes at about 200 ms each, every one "no answer". Then `npx tsc -b` (exit 0), the 57 cases
+(57 passed) and `npm test` (181 passed) again, as quoted above. The count of cases stays 57 (58
+with T-13), as the plan fixes it; no case was added, and no planned case covers the timeout path.
+
+## Other checks, not in the plan
+
+- `sim-env.ts` under plain `node` (as `start.ts` will run it at c5), from the repository root:
+  `node -e "import('./deploy/local-two-hosts/sim-env.ts').then(m=>console.log(Object.keys(m).join(',')))"`
+  printed `e2eResetSql,launcherUsage,parseLauncherArgs,ports,simulationEnv,studioHost,studioOrigin,websiteHost,websiteOrigin`
+  (exit 0). Node 24 strips the types, and the `../../studio/e2e/env.ts` import resolves.
+- Lint: `studio/package.json` has no lint script, and CI's `studio` job runs `npx tsc -b`, Vitest
+  and `npm run build`, not a linter. So there is no lint step to run.
+
 ## NOT RUN in this run, with the reason and what covers it
 
 | Check | Why not run | Covered by |
@@ -352,7 +464,8 @@ in `afterEach`, and the scratch run closed its own two servers. No 42xx port was
 
 ## Notes for the tester
 
-- The 5.0 table's c1 and c2 columns hold: 54 red and 3 green at `7755c18`, 57 green at `02f6fe8`.
+- The 5.0 table's c1 and c2 columns hold: 54 red and 3 green at `7755c18`, 57 green at `02f6fe8`
+  and at `af556f3`.
   To see the red run, check out `7755c18` and run
   `npx vitest run test/exposure.test.ts --reporter=verbose` in `studio/`.
 - G-1 and G-2 wait 1.5 s each at c1, by design: the stub holds the socket, and the tests assert on
@@ -385,7 +498,7 @@ in `afterEach`, and the scratch run closed its own two servers. No 42xx port was
 | The exposure test is not vacuous and writes nothing (T-1 to T-12, T-14 to T-18; R-3, R-6) | This plan 3.1 | Stand-in part done; R-3 and R-6 planned (c5) | T-9, T-10 and every fail case red at `7755c18`, green at `02f6fe8` |
 | The admin route list is complete and guarded against drift (X-1, T-13) | This plan 3.2; GAP-23 hand-off | Planned (c3, c4, after the rebase) | NOT RUN: paused before c3 |
 | The local two-host simulation: website, public API, Studio and admin API as two hosts on 4261-4266, on `_E2e`, with no system change (R-1, R-4, R-7, L-1 to L-4); which groups discriminate locally is labelled (3.3); the `_E2e` ownership warnings are in `deploy/README.md` | Owner answer 2; ISO-6 brief item 2; plan review F-5, F-8, F-9 | Settings done (L-1 to L-4); launcher, README and runs planned (c5) | L-1 to L-4 red at `7755c18`, green at `02f6fe8`. `launcherUsage` carries C-8's four points |
-| The allow-list is configuration that is OFF until O-13, with the build machine, and no invented address (A-1, A-2) | Owner answer 3; ADR 0001 point 5; ISO-6 brief item 3 | Done | A-1 green throughout; A-2 red at `7755c18`, green at `02f6fe8`; both templates at `02f6fe8` |
+| The allow-list is configuration that is OFF until O-13, with the build machine, and no invented address (A-1, A-2) | Owner answer 3; ADR 0001 point 5; ISO-6 brief item 3 | Templates committed, placeholders only; nothing applied; the allow-list stays OFF (O-13 open) | A-1 green throughout; A-2 red at `7755c18`, green at `02f6fe8`; both templates at `02f6fe8` |
 | Runbook steps in `docs/security-deployment.md`, written after ISO-4's c4 and the rebase | Owner answer 3; ISO-4 C-11 | Planned (c6, after ISO-4's gate 2, C-1.5) | — |
 | ISO-5's seven Phase D checks are runbook rows | ISO-5 `delivery-approval.md`, "Phase D checks (ISO-6)" | Planned (the rows at c6; the checks move to ISO-6b) | — |
 | O-a: the real `PUBLIC_FORMS_API_URL` is a runbook value row | ISO-5 O-a | Planned (c6; the value moves to the Phase D checklist) | — |
