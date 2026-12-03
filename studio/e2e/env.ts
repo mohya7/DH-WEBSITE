@@ -164,11 +164,14 @@ export function e2eEnv() {
       Auth__InitialAdminPassword: e2ePassword,
       Auth__InitialEditorEmail: e2eEditorEmail,
       Auth__InitialEditorPassword: e2ePassword,
-      Contact__PermitLimit: "1000",
+      /* ISO-4: the admin API answers only its configured host, as in production.
+         Every e2e request reaches it as 127.0.0.1 (Playwright through e2eApiOrigin,
+         the Studio through Vite's proxy, which keeps the Host). It stays
+         Development, for its user-secrets; this overrides appsettings.Development.json. */
+      AllowedHosts: "127.0.0.1",
       /* The limiter keys on IP plus email, so every test signing in as the same
-         account from 127.0.0.1 shares one budget of 8 per hour. Raised for the
-         same reason Contact__PermitLimit is, and only for the e2e API: the
-         production default stays 8 in appsettings.json. */
+         account from 127.0.0.1 shares one budget of 8 per hour. Raised only for
+         the e2e API: the production default stays 8 in appsettings.json. */
       Auth__LoginPermitLimit: "1000",
       Database__EnsureCreated: "false",
     },

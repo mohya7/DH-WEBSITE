@@ -13,8 +13,10 @@ using Serilog.Events;
 namespace DigitalHub.Api.Tests;
 
 /// <summary>
-/// Finding N9: a login or contact-form 429 writes a Warning that names the path
-/// and the client's network, never the email or the full address.
+/// Finding N9: a refused sign-in or a request the rate limiter refuses writes a
+/// Warning that names the path and the client's network, never the email, the
+/// token or the full address. The contact form's case is tested in the public forms
+/// API (PublicRateLimitLogTests) since ISO-4.
 /// </summary>
 [Collection("SqlServer")]
 public sealed class RateLimitLogTests
@@ -39,28 +41,25 @@ public sealed class RateLimitLogTests
         Assert.DoesNotContain("wrong-", factory.Sink.All(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// ISO-4 R-1 (approval C-3): the rate limiter's own rejection handler (OnRejected)
+    /// logs every policy it refuses. The contact case was its only test through the
+    /// middleware until ISO-4; this one uses the build-content policy, which the admin keeps.
+    /// </summary>
     [Fact]
-    public async Task A_refused_contact_submission_logs_a_warning_without_the_message()
+    public async Task A_refused_build_content_request_logs_a_warning_naming_the_policy_without_the_token()
     {
-        using var factory = new LoggingFactory();
-        var marker = "n9-contact-" + Guid.NewGuid().ToString("N")[..8];
-        for (var attempt = 0; attempt <= 10; attempt++)
-        {
-            await SendAsync(factory, "/api/v1/public/contact", JsonSerializer.Serialize(new
-            {
-                situation = "dx",
-                name = marker,
-                organization = "Org",
-                email = marker + "@example.com",
-                message = "A message long enough to keep, " + marker,
-            }));
-        }
+        using var factory = new LoggingFactory(buildPermitLimit: 1);
+        await GetBuildContentAsync(factory);
+        var refused = await GetBuildContentAsync(factory);
 
+        Assert.Equal(StatusCodes.Status429TooManyRequests, refused);
         var line = Assert.Single(factory.Sink.Warnings());
-        Assert.Contains("public-contact", line, StringComparison.Ordinal);
-        Assert.Contains("/api/v1/public/contact", line, StringComparison.Ordinal);
+        Assert.Contains("build-content", line, StringComparison.Ordinal);
+        Assert.Contains("/api/v1/build/content", line, StringComparison.Ordinal);
         Assert.Contains("203.0.113.0/24", line, StringComparison.Ordinal);
-        Assert.DoesNotContain(marker, factory.Sink.All(), StringComparison.Ordinal);
+        Assert.DoesNotContain("203.0.113.20", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiFactory.BuildTokenValue, factory.Sink.All(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -82,7 +81,19 @@ public sealed class RateLimitLogTests
         });
     }
 
-    private sealed class LoggingFactory : ApiFactory
+    private static async Task<int> GetBuildContentAsync(ApiFactory factory)
+    {
+        var context = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = Sender;
+            ctx.Request.Method = HttpMethods.Get;
+            ctx.Request.Path = "/api/v1/build/content";
+            ctx.Request.Headers["X-Build-Token"] = ApiFactory.BuildTokenValue;
+        });
+        return context.Response.StatusCode;
+    }
+
+    private sealed class LoggingFactory(int? buildPermitLimit = null) : ApiFactory
     {
         public CollectingSink Sink { get; } = new();
 
@@ -91,7 +102,8 @@ public sealed class RateLimitLogTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
-            builder.UseSetting("Contact:PermitLimit", "10");
+            if (buildPermitLimit is int limit)
+                builder.UseSetting("Build:PermitLimit", limit.ToString());
             builder.ConfigureTestServices(services => services.AddSingleton<ILogEventSink>(Sink));
         }
     }

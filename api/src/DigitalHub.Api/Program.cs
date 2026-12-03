@@ -7,7 +7,6 @@ using DigitalHub.Api.Conventions;
 using DigitalHub.Api.Data;
 using DigitalHub.Api.Identity;
 using DigitalHub.Api.Infrastructure;
-using DigitalHub.Forms;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -59,6 +58,11 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["Auth:InitialAdminEmail"]))
     throw new InvalidOperationException("Auth:InitialAdminEmail is not configured.");
 }
 
+// ISO-4 (ADR 0001 point 5): the admin API answers only the Studio host. Outside
+// Development and Testing, AllowedHosts must list exact hosts, with no "*"; the
+// value is given at deploy (docs/security-deployment.md).
+AllowedHostsSetting.Check(builder.Configuration, builder.Environment);
+
 builder.Services.AddDbContext<ContentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddIdentityCore<ApplicationUser>(options =>
 {
@@ -77,8 +81,6 @@ builder.Services.AddScoped<ContentStore>();
 builder.Services.AddScoped<MediaLibrary>();
 builder.Services.AddScoped<AdminStore>();
 builder.Services.AddScoped<UserAccessStore>();
-builder.Services.AddDigitalHubForms();
-builder.Services.AddScoped<IFormsData, ContentFormsData>();
 builder.Services.AddScoped<BuildContentStore>();
 builder.Services.AddSingleton<BuildToken>();
 builder.Services.AddHostedService<IdentitySeeder>();
@@ -92,7 +94,7 @@ foreach (var value in builder.Configuration.GetSection("ForwardedHeaders:KnownPr
 
 // An empty or missing KnownProxies list must not trust X-Forwarded-For.
 // ASP.NET Core treats an empty KnownProxies list as every sender, so a forged
-// header would dodge the contact rate limit. With no proxy configured, the
+// header would dodge the per-address limits. With no proxy configured, the
 // middleware is not applied and RemoteIpAddress stays the connection address.
 // With entries, only those proxies are trusted.
 var trustForwardedHeaders = knownProxies.Count > 0;
@@ -111,8 +113,6 @@ if (trustForwardedHeaders)
 builder.Services.AddSingleton<LoginThrottle>();
 
 var uploadPermitLimit = builder.Configuration.GetValue("Media:UploadPermitLimit", 20);
-var contactPermitLimit = builder.Configuration.GetValue("Contact:PermitLimit", 10);
-var contactWindowHours = builder.Configuration.GetValue("Contact:WindowHours", 1);
 var buildPermitLimit = builder.Configuration.GetValue("Build:PermitLimit", 30);
 var buildWindowHours = builder.Configuration.GetValue("Build:WindowHours", 1);
 builder.Services.AddRateLimiter(options =>
@@ -125,7 +125,6 @@ builder.Services.AddRateLimiter(options =>
         var title = policy switch
         {
             "media-upload" => "Too many uploads.",
-            ContactRateLimit.PolicyName => "Too many contact submissions.",
             _ => "Too many requests.",
         };
         context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -148,8 +147,6 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0,
         });
     });
-    options.AddPolicy(ContactRateLimit.PolicyName, httpContext =>
-        ContactRateLimit.Partition(httpContext, contactPermitLimit, contactWindowHours));
     /* A build reads this a handful of times, so a low ceiling per address is
        ample and keeps the endpoint from being used to guess the token. */
     options.AddPolicy("build-content", httpContext =>
@@ -179,16 +176,6 @@ builder.Services.AddControllers(options =>
 {
         options.InvalidModelStateResponseFactory = context =>
         {
-            if (ApplyPage.IsApply(context.HttpContext.Request))
-            {
-                return new ContentResult
-                {
-                    StatusCode = StatusCodes.Status400BadRequest,
-                    ContentType = "text/html; charset=utf-8",
-                    Content = ApplyPage.Html("invalid_form", ApplicationIntake.Rejected),
-                };
-            }
-
             var problem = new ValidationProblemDetails(context.ModelState)
         {
             Status = StatusCodes.Status400BadRequest,

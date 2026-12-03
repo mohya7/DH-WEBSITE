@@ -23,6 +23,8 @@ public sealed partial class InfrastructureParityTests
         "LogFormat.cs",
         "LogValueEscaper.cs",
         "ConsoleLogSink.cs",
+        // ISO-4 (plan 3.2): the AllowedHosts check, shared by both APIs.
+        "AllowedHostsSetting.cs",
     };
 
     [Theory]

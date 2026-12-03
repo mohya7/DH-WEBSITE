@@ -198,17 +198,26 @@ public sealed class BuildContentTests : IClassFixture<ApiFactory>
         var admin = await AuthSession.LoginAsync(_client, ApiFactory.AdminEmail, ApiFactory.AdminPassword);
         var marker = "build-probe-" + Guid.NewGuid().ToString("N")[..8];
 
-        // A contact request and an audit entry both exist when the build runs.
-        var contact = await _client.PostAsJsonAsync("/api/v1/public/contact", new
+        // A contact request and an audit entry both exist when the build runs. The
+        // contact is stored as the public forms API stores it (ISO-4: the admin API
+        // no longer has the contact route).
+        using (var seed = _factory.Services.CreateScope())
         {
-            situation = "gov",
-            name = marker,
-            organization = "Digital Hub",
-            role = "Buyer",
-            email = marker + "@example.com",
-            message = "A contact request that must not reach a build.",
-        });
-        Assert.Equal(HttpStatusCode.Created, contact.StatusCode);
+            var seedDb = seed.ServiceProvider.GetRequiredService<ContentDbContext>();
+            seedDb.ContactRequests.Add(new ContactRequest
+            {
+                Id = Guid.NewGuid(),
+                Situation = "gov",
+                Name = marker,
+                Organization = "Digital Hub",
+                Role = "Buyer",
+                Email = marker + "@example.com",
+                Message = "A contact request that must not reach a build.",
+                Status = "new",
+                CreatedAt = DateTime.UtcNow,
+            });
+            await seedDb.SaveChangesAsync();
+        }
 
         var raw = (await ReadBuildRawAsync()).ToLowerInvariant();
 

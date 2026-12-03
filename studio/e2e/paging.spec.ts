@@ -8,7 +8,7 @@
  * surfaces. The screenshots are extra evidence only.
  */
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { e2eAdminEmail, e2eApiOrigin, e2ePassword } from "./env";
+import { e2eAdminEmail, e2eApiOrigin, e2ePassword, e2ePublicApiOrigin } from "./env";
 import { openArea, signIn } from "./helpers";
 
 // Token values, from packages/theme/tokens.ts.
@@ -49,7 +49,8 @@ test("ADM-06 inbox: the 51st enquiry is on page 2 and opens", async ({ page, req
   const markerMessage = `Paging marker message ${stamp}.`;
 
   async function enquiry(name: string, message: string, index: number) {
-    const created = await request.post(`${e2eApiOrigin}/api/v1/public/contact`, {
+    /* ISO-4: the contact form is served only by the public forms API. */
+    const created = await request.post(`${e2ePublicApiOrigin}/api/v1/public/contact`, {
       data: {
         situation: "gov",
         name,

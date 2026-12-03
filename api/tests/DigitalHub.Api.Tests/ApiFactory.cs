@@ -43,6 +43,10 @@ public class ApiFactory : WebApplicationFactory<Program>
     {
         Directory.CreateDirectory(MediaRoot);
         builder.UseEnvironment("Testing");
+        /* ISO-4: appsettings.json has no AllowedHosts. Set here, as ISO-5 does in
+           PublicApiFactory, so the suite does not depend on how the framework treats
+           a missing value. Hosts that test the host check override it. */
+        builder.UseSetting("AllowedHosts", "*");
         builder.UseSetting("ConnectionStrings:Content", _connectionString);
         builder.UseSetting("Media:Root", MediaRoot);
         builder.UseSetting("Auth:SigningKey", SigningKey);
@@ -56,8 +60,6 @@ public class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Auth:ChangePasswordFailurePermitLimit", ChangePasswordFailurePermitLimit.ToString());
         builder.UseSetting("Build:Token", BuildTokenValue);
         builder.UseSetting("Build:PermitLimit", "1000");
-        builder.UseSetting("Apply:IpPermitLimit", "1000");
-        builder.UseSetting("Apply:EmailPermitLimit", "1000");
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<NoteStore>();

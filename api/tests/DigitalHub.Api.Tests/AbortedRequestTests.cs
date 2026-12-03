@@ -22,7 +22,6 @@ public sealed class AbortedRequestTests
 {
     [Theory]
     [InlineData("/api/v1/auth/login", 0)]
-    [InlineData("/api/v1/public/contact", 0)]
     // The request-log line written 300 ms late, after the client has its answer.
     [InlineData("/api/v1/auth/login", 300)]
     public async Task A_client_that_disconnects_mid_body_is_not_a_server_error(string path, int requestLogDelayMs)
@@ -49,7 +48,6 @@ public sealed class AbortedRequestTests
 
     [Theory]
     [InlineData("/api/v1/auth/login", 0)]
-    [InlineData("/api/v1/public/contact", 0)]
     // The request-log line written 300 ms late, after the client has its answer.
     [InlineData("/api/v1/auth/login", 300)]
     public async Task A_chunked_body_that_ends_early_is_a_400_not_a_server_error(string path, int requestLogDelayMs)
