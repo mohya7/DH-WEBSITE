@@ -284,6 +284,9 @@ against a real server.
    - **S-5 fails:** the Studio host still serves a form, for example because an admin build
      from before ISO-4 is deployed.
    - **B fails with 403:** set `AbortRequest`.
+   - **B or C fails with a TLS failure** (for example, a certificate that names the host and not
+     the address): the address accepted the connection, so it is not closed. A TLS failure is
+     never counted as "no answer".
    - **W-E fails:** a request with no `Host` header reaches the admin API through the website's
      address. Fix the bindings, and propose turning `AllowEmptyHosts` off (follow-up F-ISO6-1).
 5. **The cost of a run,** from the runner's address:

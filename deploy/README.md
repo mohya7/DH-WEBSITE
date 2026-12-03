@@ -69,6 +69,11 @@ invalid form bodies, so nothing is stored or mailed. It never follows a redirect
 - **S-E:** no `Host` on the Studio, recorded and not judged.
 - **B** (blocked mode) and **C** (`--closed`): no answer at all.
 
+"No answer" means only this: the connection was refused, reset, or closed with no status line, or
+the timeout ran out. A TLS failure, such as a certificate the runner cannot verify or one that names
+another host, is **not** "no answer". The server accepted the connection, so the probe fails. This
+matters for `--closed https://<address>`, where a certificate names the host and not the address.
+
 **The empty-`Host` residual (m-4, F-ISO4-3).** Host filtering on both APIs lets through a request
 with **no `Host` header, or an empty one**. An `HTTP/1.1` request with an empty `Host:` header
 passes host filtering too, and gets 200 on `/health`. The exposure test probes only the first
@@ -210,6 +215,9 @@ remove any open rule on ports 80 and 443 from that group. `studio/public/web.con
 - **Only if your browser cannot find those names:** add the two hosts-file lines above.
 - **Only if the launcher stops at "public forms grants":** create the `dh_public_forms` server
   login.
+- **After the simulation:** `website/out/web.config` forwards the forms to port 4263. Before the
+  next local end-to-end run, rebuild the website as `studio/e2e/start-website.ts` says. The
+  harness stops with that instruction until you do.
 - **For ISO-6b:**
   - prepare the two servers;
   - decide the host names (D1);

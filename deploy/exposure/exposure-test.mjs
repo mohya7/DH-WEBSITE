@@ -134,6 +134,10 @@ function readRoutes(file) {
     }
     if (!methods.includes(entry.method)) throw broken(`entry ${number} has method ${printable(entry.method)}, not one of ${methods.join(", ")}`);
     if (entry.template.startsWith("/")) throw broken(`entry ${number} has template ${printable(entry.template)}, which starts with /`);
+    // Only printable ASCII with no space can go in a request line as written (test round 1, m-4).
+    if (/[^\u0021-\u007e]/.test(fillTemplate(entry.template))) {
+      throw broken(`entry ${number} has template ${printable(entry.template)}, which cannot be sent as a request path`);
+    }
   });
   return routes.map((entry) => ({ method: entry.method, template: entry.template }));
 }
@@ -150,15 +154,38 @@ export function fillTemplate(template) {
 
 /* ---- Sending. ---- */
 
-function emptyAnswer() {
-  return { answered: false, status: null, contentType: "", body: "", error: "" };
+function emptyAnswer(secure) {
+  return { answered: false, status: null, contentType: "", body: "", error: "", secure };
+}
+
+/*
+ * "No answer" is only what plan 3.1 lists: the connection refused, reset or closed with no status
+ * line, or the timeout. Any other failure, a TLS certificate or protocol error above all, happens
+ * after the server accepted the connection, so it is not silence and never passes a probe that wants
+ * silence (test round 1, M-1; P-5).
+ */
+const silentErrors = new Set(["ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "timeout", "closed", "closed with no status line"]);
+
+function isSilent(answer) {
+  return !answer.answered && silentErrors.has(answer.error || "closed");
+}
+
+/** A URL host name without the brackets of an IPv6 literal. */
+const bare = (hostname) => hostname.replace(/^\[|\]$/g, "");
+
+/** SNI with the entry's host name (none for an IP address, RFC 6066), and the certificate checked against that name, whatever address is connected to. */
+function tlsOptions(entry) {
+  return {
+    ...(net.isIP(bare(entry.hostname)) === 0 ? { servername: entry.hostname } : {}),
+    checkServerIdentity: (_host, certificate) => tls.checkServerIdentity(bare(entry.hostname), certificate),
+  };
 }
 
 /** One HTTP request, sent as written: the raw path, the Host given (or none), no redirect followed. */
 function send(entry, { method, path: rawPath, host, body }, connectTo, timeoutMs) {
   return new Promise((resolve) => {
-    const answer = emptyAnswer();
     const secure = entry.protocol === "https:";
+    const answer = emptyAnswer(secure);
     const headers = { Connection: "close" };
     if (host !== null) headers.Host = host;
     if (body !== undefined) {
@@ -184,7 +211,7 @@ function send(entry, { method, path: rawPath, host, body }, connectTo, timeoutMs
       headers,
       agent: false,
       setHost: false,
-      ...(secure ? { servername: entry.hostname } : {}),
+      ...(secure ? tlsOptions(entry) : {}),
     }, (response) => {
       answer.answered = true;
       answer.status = response.statusCode ?? null;
@@ -216,14 +243,14 @@ function send(entry, { method, path: rawPath, host, body }, connectTo, timeoutMs
 /** A raw HTTP/1.0 request with no Host header (m-4): TLS with the entry's SNI for https. */
 function sendWithoutHost(entry, rawPath, connectTo, timeoutMs) {
   return new Promise((resolve) => {
-    const answer = emptyAnswer();
+    const answer = emptyAnswer(entry.protocol === "https:");
     const target = connectTo ?? { host: entry.hostname, port: entry.port };
     const chunks = [];
     let size = 0;
     let done = false;
     const options = { host: target.host, port: target.port };
     const socket = entry.protocol === "https:"
-      ? tls.connect({ ...options, servername: entry.hostname }, () => socket.write(`GET ${rawPath} HTTP/1.0\r\n\r\n`))
+      ? tls.connect({ ...options, ...tlsOptions(entry) }, () => socket.write(`GET ${rawPath} HTTP/1.0\r\n\r\n`))
       : net.connect(options, () => socket.write(`GET ${rawPath} HTTP/1.0\r\n\r\n`));
     const finish = (error) => {
       if (done) return;
@@ -292,7 +319,11 @@ function fail(reason) {
 }
 
 function noAnswerReason(answer) {
-  return `no HTTP answer (${answer.error || "closed"})`;
+  const code = answer.error || "closed";
+  if (isSilent(answer)) return `no HTTP answer (${code})`;
+  return answer.secure
+    ? `TLS failure after the server accepted the connection (${code}): not "no answer"`
+    : `the connection failed in a way that is not a refusal, reset, close or timeout (${code}): not "no answer"`;
 }
 
 /** What an answer looks like, for a failure reason. */
@@ -324,7 +355,8 @@ function refusedByWebsite(probe, answer, options) {
 
 /** W-H and W-E: a foreign or no Host on the website's address. */
 function refusedByWebsiteServer(answer, options, studioAnswer) {
-  if (!answer.answered) return pass("no answer");
+  if (isSilent(answer)) return pass("no answer");
+  if (!answer.answered) return fail(noAnswerReason(answer));
   if (isPlainRefusal(answer, 404)) return pass();
   if (answer.status === 400 && options.foreignHost400 === "accept" && !isJson(answer) && !hasCode(answer)) {
     return pass("400 from the website server (foreign-host-400=accept)");
@@ -393,7 +425,8 @@ function judgeS5(answer) {
 }
 
 function judgeSilent(answer) {
-  if (!answer.answered) return pass("no answer");
+  if (isSilent(answer)) return pass("no answer");
+  if (!answer.answered) return fail(noAnswerReason(answer));
   return fail(`HTTP ${answer.status}: any answer fails here, 403 included`);
 }
 
