@@ -87,8 +87,9 @@ ALTER ROLE [dh_public_forms_role] ADD MEMBER [dh_public_forms];
   drops the role; the user `dh_public_forms` stays, with no permissions, which is
   harmless. A later `Up` creates the role with no member, so every form fails on that
   catalog until the elevated account runs the `ALTER ROLE ... ADD MEMBER` line again.
-- The admin API's copies of the two form routes still run on `dh_content_app` until
-  ISO-4 removes them.
+- Since ISO-4 the admin API serves neither form route and does not reference the
+  forms library: the contact and apply forms run only in the public forms API, on
+  `dh_public_forms`. `dh_content_app` takes no form writes from the internet.
 
 ## Sessions and passwords
 
@@ -169,6 +170,47 @@ on every Studio response:
   example CloudFront in front of S3), set the same headers and the same routing
   there. HSTS is set where TLS ends, as for the API.
 
+## Studio API: the required host
+
+ISO-4 (ADR 0001, point 5). The admin API, which serves the Studio, answers only on
+the Studio host.
+
+- **`AllowedHosts` is must-set on the Studio API site.** Outside the `Development`
+  and `Testing` environments the API refuses to start without it, and the message
+  names the key. There is no default and no `*`; an unset environment is
+  `Production` and is strict. The rule is the public forms API's, from the same
+  shared check (`AllowedHostsSetting`): `;`-separated exact hosts, no blank entry,
+  no spaces around an entry, no `*`, and no `0.0.0.0`, `[::]` or other unspecified
+  address.
+- **The value, for the layout described above** (the Studio and its API on the
+  Studio's own origin, `/api/...` left to the API application): the API receives
+  the Studio host directly, so `AllowedHosts` is the Studio host (decision D1).
+- **If the Studio API is instead put behind ARR,** set `preserveHostHeader`
+  explicitly, as for the public forms API above: with it on, the API receives the
+  Studio host; with it off, the host in the proxy's target URL. `AllowedHosts` must
+  be the host the API actually receives.
+- **The build machine** calls `GET /api/v1/build/content` with that same host
+  (O-13). A build that addresses the API by another name, or by IP address, is
+  refused.
+- **What is refused.**
+  - A request whose `Host` is not in `AllowedHosts` gets 400, before routing,
+    authentication or rate limiting. `X-Forwarded-Host` is not trusted, so it cannot
+    change the host that is checked.
+  - *Residual:* a request with no `Host` header at all (HTTP/1.0) passes host
+    filtering, because ASP.NET Core's `AllowEmptyHosts` is on by default. ISO-6's
+    exposure test checks it; turning it off is not part of ISO-4.
+  - On the Studio host, `/api/v1/public/contact` and `/api/v1/public/apply` are not
+    served. They answer as any unknown path does: 401 without a session; with one,
+    404 or 405 (a 405 has an empty body), or 403 `password_change_required` until a
+    temporary password is changed.
+- **`ForwardedHeaders:KnownProxies` is unchanged** on the Studio API: it may be
+  empty, and an empty list trusts no `X-Forwarded-For`. Behind a proxy that list
+  must name the proxy, or every sign-in shares one address bucket. Whether to
+  require it is follow-up **F-ISO4-1**, decided with the Phase D server layout.
+- The real value of `AllowedHosts` is entered in the Phase D deploy checklist
+  (ISO-6). Nothing in the repository holds it; `appsettings.Development.json` holds
+  `*` for local runs only.
+
 ## Careers applications
 
 An application is an email to the careers mailbox. The database keeps a count
@@ -176,12 +218,14 @@ An application is an email to the careers mailbox. The database keeps a count
 or the CV. Deleting a vacancy removes its counts. Ending one does not. There is no candidate table.
 
 Production SMTP is required or the form tells the person to email the careers
-address directly and does not count the attempt. Set these outside the repo
-(environment or user-secrets), never in a committed file:
+address directly and does not count the attempt. Set these on the **public forms
+API site only**, outside the repo (environment or user-secrets), never in a
+committed file. The admin (Studio) API does not read them since ISO-4, so do not
+put the SMTP password there:
 
 - `Email__Host`, `Email__Port` (587), `Email__From`, `Email__User`, `Email__Password`
-- An empty host is a local run. The API logs `email not sent (local)` and does
-  not log the message.
+- An empty host is a local run. The public forms API logs `email not sent (local)`
+  and does not log the message.
 
 The migration `20261020113912_AddApplicationCounts` creates that table and deletes the unused
 `marketing` and `interviewer` roles, including any user assignments to them.

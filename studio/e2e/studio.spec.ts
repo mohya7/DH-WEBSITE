@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { e2eApiOrigin, e2eCatalog, e2eEditorEmail, e2eEnv, e2ePassword, productionCatalog } from "./env";
+import { e2eApiOrigin, e2eCatalog, e2eEditorEmail, e2eEnv, e2ePassword, e2ePublicApiOrigin, productionCatalog } from "./env";
 import { addSection, expectNoStoredToken, openArea, signIn } from "./helpers";
 
 const pixel = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "pixel.png");
@@ -137,7 +137,8 @@ test("10.18 end-to-end uses DigitalHubContent_E2e", () => {
 
 test("10.19 a script in a contact message is stored and shown as text", async ({ page, request }) => {
   const name = "E2E XSS " + Date.now();
-  const created = await request.post(`${e2eApiOrigin}/api/v1/public/contact`, {
+  /* ISO-4: the contact form is served only by the public forms API. */
+  const created = await request.post(`${e2ePublicApiOrigin}/api/v1/public/contact`, {
     data: {
       situation: "gov",
       name,
