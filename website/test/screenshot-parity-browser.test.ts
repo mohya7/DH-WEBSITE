@@ -4,6 +4,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compareSites } from "../tools/screenshot-parity/compare.mjs";
+import { findFreePortPair } from "./free-ports";
 
 /*
  * The register guard in a real browser: the whole tool (compareSites, both
@@ -75,9 +76,9 @@ const paintCases: Case[] = [
   // Paint that cannot leave the element's box: a small, correctly measured removal and a match.
   painted("backdrop-filter", (c) => `body{background:${c}}p[data-probe]{backdrop-filter:invert(1)}`, `<main>${probe}</main>`, "", { expected: "differs", problem: undefined, removedAtMost: 2_500 }),
   painted("canvas-confined", () => "", `<main><p data-probe style="position:absolute;left:10px;top:10px;width:100px;height:20px"><canvas width="100" height="20"></canvas></p></main>`,
-    'const g=document.querySelector("canvas").getContext("2d");g.fillStyle=location.port==="4284"?"#d00000":"#0000d0";g.fillRect(0,0,100,20);', { expected: "match", problem: undefined, removedAtMost: 2_000 }),
+    'const g=document.querySelector("canvas").getContext("2d");g.fillStyle=location.port==="__BASELINE_PORT__"?"#d00000":"#0000d0";g.fillRect(0,0,100,20);', { expected: "match", problem: undefined, removedAtMost: 2_000 }),
   painted("iframe-confined", () => "", `<main><p data-probe style="position:absolute;left:10px;top:10px;width:100px;height:20px"><iframe style="border:0;width:100px;height:20px" srcdoc="&lt;body style='margin:0;background:${"#d00000"}'&gt;"></iframe></p></main>`,
-    'if(location.port!=="4284")document.querySelector("iframe").srcdoc="<body style=\'margin:0;background:#0000d0\'>";', { expected: "match", problem: undefined, removedAtMost: 2_000 }),
+    'if(location.port!=="__BASELINE_PORT__")document.querySelector("iframe").srcdoc="<body style=\'margin:0;background:#0000d0\'>";', { expected: "match", problem: undefined, removedAtMost: 2_000 }),
   // Unstable when shown: a canvas inside the hidden element redraws every frame. Hidden, the page is steady;
   // shown, it never gives two identical captures, so the removal cannot be measured and the capture is refused.
   painted("unstable-when-shown", () => "", `<main><p data-probe style="position:absolute;left:10px;top:10px;width:100px;height:20px"><canvas width="100" height="20"></canvas></p></main>`,
@@ -154,12 +155,16 @@ const cases: Case[] = [
 
 describe.skipIf(!hasChromium)("screenshot parity: the register guard in Chromium (local only)", () => {
   let root = "";
-  beforeAll(() => {
+  let ports: [number, number] = [0, 0];
+  beforeAll(async () => {
+    // A free pair in 4284-4299, or SCREENSHOT_TEST_PORT and SCREENSHOT_TEST_CANDIDATE_PORT.
+    ports = await findFreePortPair();
+    const withPort = (html: string) => html.split("__BASELINE_PORT__").join(String(ports[0]));
     root = fs.mkdtempSync(path.join(os.tmpdir(), "parity-guard-"));
     for (const side of ["old", "new"]) fs.mkdirSync(path.join(root, side));
     for (const c of cases) {
-      fs.writeFileSync(path.join(root, "old", c.id + ".html"), c.old);
-      fs.writeFileSync(path.join(root, "new", c.id + ".html"), c.now);
+      fs.writeFileSync(path.join(root, "old", c.id + ".html"), withPort(c.old));
+      fs.writeFileSync(path.join(root, "new", c.id + ".html"), withPort(c.now));
       const register = {
         differences: c.selectors.map((selectors, i) => ({
           id: `${c.id}-${i}`,
@@ -186,8 +191,8 @@ describe.skipIf(!hasChromium)("screenshot parity: the register guard in Chromium
       browsers: ["chromium"],
       widths: [1440],
       pairs: [{ old: "/" + c.id, new: "/" + c.id }],
-      baselinePort: 4284,
-      candidatePort: 4285,
+      baselinePort: ports[0],
+      candidatePort: ports[1],
       masks: false,
       flattenImages: false,
     });

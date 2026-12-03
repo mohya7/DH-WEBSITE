@@ -2185,3 +2185,63 @@ test("the npm audit script refuses an npm configuration that omits packages", ()
     assert.equal(result.out.includes("STUB-NPM-AUDIT"), false, `${name} reached npm audit\n${result.out}`);
   }
 });
+
+// GAP-LOCAL-PORTS: run-npm-audit.sh outside a GitHub runner. Without RUNNER_TEMP
+// the JSON used to go to /audit.json; now it goes to a mktemp folder that the
+// script removes on exit. With RUNNER_TEMP set, CI's path is unchanged and the
+// folder is left in place. A stub npm and a stub gate record what the gate saw.
+function auditFallbackRun(runnerTemp) {
+  const root = fs.mkdtempSync(path.join(dir, "audit-fallback-"));
+  const appFolder = path.join(root, "website");
+  const securityFolder = path.join(root, ".github", "security");
+  const stubDir = path.join(root, "bin");
+  fs.mkdirSync(appFolder, { recursive: true });
+  fs.mkdirSync(securityFolder, { recursive: true });
+  fs.mkdirSync(stubDir, { recursive: true });
+  const record = path.join(root, "gate-call.json");
+  fs.writeFileSync(path.join(securityFolder, "gate.mjs"), [
+    'import fs from "node:fs";',
+    "const file = process.argv[3];",
+    `fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ file, existed: fs.existsSync(file) }));`,
+    "",
+  ].join("\n"));
+  const stub = path.join(stubDir, "npm");
+  fs.writeFileSync(stub, [
+    "#!/bin/sh",
+    'if [ "$1" = "config" ]; then echo ""; exit 0; fi',
+    'case " $* " in *" --json "*) echo "{}" ;; esac',
+    "exit 0",
+    "",
+  ].join("\n"));
+  fs.chmodSync(stub, 0o755);
+  const env = { ...process.env };
+  delete env.RUNNER_TEMP;
+  if (runnerTemp !== undefined) env.RUNNER_TEMP = runnerTemp;
+  env.PATH = `${stubDir}${path.delimiter}${env.PATH}`;
+  const result = spawnSync("sh", [path.join(here, "run-npm-audit.sh"), "website"], { cwd: appFolder, encoding: "utf8", env });
+  const out = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  const call = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record, "utf8")) : null;
+  return { code: result.status, out, call };
+}
+
+test("run-npm-audit.sh falls back to a temp folder when RUNNER_TEMP is unset", () => {
+  const { code, out, call } = auditFallbackRun(undefined);
+  assert.equal(code, 0, out);
+  assert.ok(call, `the gate was not called\n${out}`);
+  const recorded = call.file.replace(/\\/g, "/");
+  assert.notEqual(recorded, "/audit.json", out);
+  assert.doesNotMatch(path.dirname(path.resolve(call.file)), /^([A-Za-z]:)?[\\/]?$|[\\/]Git$/i, `audit.json was written at a root: ${call.file}`);
+  assert.match(recorded, /\/audit\.json$/);
+  assert.equal(call.existed, true, out);
+  assert.equal(fs.existsSync(path.dirname(path.resolve(call.file))), false, `the temp folder was left behind: ${call.file}`);
+});
+
+test("run-npm-audit.sh uses RUNNER_TEMP when set and leaves it in place", () => {
+  const runnerTemp = fs.mkdtempSync(path.join(dir, "audit-rt-"));
+  const { code, out, call } = auditFallbackRun(runnerTemp);
+  assert.equal(code, 0, out);
+  assert.ok(call, `the gate was not called\n${out}`);
+  assert.equal(path.resolve(call.file), path.resolve(runnerTemp, "audit.json"));
+  assert.equal(call.existed, true, out);
+  assert.equal(fs.existsSync(path.join(runnerTemp, "audit.json")), true);
+});
