@@ -99,7 +99,9 @@ export function compareImages(oldImages, newImages) {
     if (before.aspect && after.aspect && !sameShape(before.aspect, after)) {
       problems.push(`image ${i + 1} (${after.element}) aspect ratio ${before.aspect.toFixed(3)} is ${after.aspect.toFixed(3)} on the new page`);
     } else if (!before.aspect !== !after.aspect) {
-      problems.push(`image ${i + 1} (${after.element}) loaded on only one side`);
+      const failed = before.aspect ? after : before;
+      const side = before.aspect ? "new" : "old";
+      problems.push(`image ${i + 1} (${failed.element}) did not load on the ${side} page: ${failed.src || "(no src)"}`);
     }
     scores.push({ index: i + 1, element: after.element, oldSrc: before.src, newSrc: after.src, similarity: imageSimilarity(before.thumb, after.thumb) });
   }
