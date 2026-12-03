@@ -43,6 +43,10 @@ public class ApiFactory : WebApplicationFactory<Program>
     {
         Directory.CreateDirectory(MediaRoot);
         builder.UseEnvironment("Testing");
+        /* ISO-4: appsettings.json has no AllowedHosts. Set here, as ISO-5 does in
+           PublicApiFactory, so the suite does not depend on how the framework treats
+           a missing value. Hosts that test the host check override it. */
+        builder.UseSetting("AllowedHosts", "*");
         builder.UseSetting("ConnectionStrings:Content", _connectionString);
         builder.UseSetting("Media:Root", MediaRoot);
         builder.UseSetting("Auth:SigningKey", SigningKey);

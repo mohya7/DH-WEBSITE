@@ -59,6 +59,11 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["Auth:InitialAdminEmail"]))
     throw new InvalidOperationException("Auth:InitialAdminEmail is not configured.");
 }
 
+// ISO-4 (ADR 0001 point 5): the admin API answers only the Studio host. Outside
+// Development and Testing, AllowedHosts must list exact hosts, with no "*"; the
+// value is given at deploy (docs/security-deployment.md).
+AllowedHostsSetting.Check(builder.Configuration, builder.Environment);
+
 builder.Services.AddDbContext<ContentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddIdentityCore<ApplicationUser>(options =>
 {
