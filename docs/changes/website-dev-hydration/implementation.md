@@ -76,7 +76,7 @@ and trims page content between them. T1.4's 16.4.3 build fixture is copied verba
 4. **`npm test` opens 4284 and 4285.** The unchanged `test/screenshot-parity-browser.test.ts` listens there
    (netstat during the run: `127.0.0.1:4284` and `:4285`, PID 12032). Plan 5.2 step 3 is `npm test`; the ports are
    that existing test's, not chosen by this change (GAP-LOCAL-PORTS, #89, addresses them). Closed afterwards (final netstat, "Final checks").
-5. **`/favicon.ico` under `next dev` answered 500 once.** In the T2 runs `next dev` answered it 404 (red log:
+5. **(Corrected in Round 2: see M-1.)** **`/favicon.ico` under `next dev` answered 500 once.** In the T2 runs `next dev` answered it 404 (red log:
    `GET /favicon.ico 404 in 10ms`; green log: `GET /favicon.ico 404 in 9ms`), and T2's allow-list took it. In the
    manual run, right after the render-error step, the `next dev` log shows
    `⨯ Error: Page "/[[...path]]/page" is missing param … page: '/favicon.ico'` and `GET /favicon.ico 500`. That is
@@ -175,7 +175,7 @@ keeps the scripts' work. This is the owner's "first confirm" step, committed and
 | 5 | Base: `git archive c061465` into `SCRATCH\base`, `node_modules` copied (robocopy) from this worktree's `npm ci`; head: this worktree at `39c4bdd`. Both: `CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg PUBLIC_FORMS_API_URL=http://127.0.0.1:5098 npm run build`, then `find . -type f -print0 \| sort -z \| xargs -0 sha256sum > out-<base\|head>.txt`, `diff out-base.txt out-head.txt` | Both builds EXIT 0 ("25 pages, plus error pages: 404.html, 500.html", "Static HTML: no page contains Next's client runtime…", "Build output checks passed."). 168 files each. `diff` printed nothing, EXIT 0. **`out/` is byte-identical to base c061465.** Repeated after the consent build below (`out-head2.txt`): `diff` EXIT 0 again. |
 | 6 | `PLAYWRIGHT_CHANNEL=chrome WEBSITE_TEST_PORT=4235 npm run test:browser` | Default build: EXIT 0, `4 passed`, `25 skipped` (the 25 `consent.spec.ts` tests skip without a container id, by design). Consent build (`SNAPSHOT_SETTINGS_FIXTURE=consent`, same other env): EXIT 0, `28 passed`, `1 skipped`. All 29 tests pass across the two builds, as in the CI job; the default `out/` was then rebuilt and re-hashed equal to base. |
 | 7 | `SECTION_COMPARE_PORT=4236 npm run compare:sections` | EXIT 0: "104/119 sections match; 15 accepted; 0 failures (including chrome)." Denominator 119 unchanged. |
-| 8 | `WEBSITE_DEV_PORT=4234 WEBSITE_BUILT_PORT=4237 npm run test:dev` (after step 5's head build) | EXIT 0, `14 passed (1.0m)`: all 7 `dev` and all 7 `built`. `[WebServer] Website dev preview: http://127.0.0.1:4234 (next dev on 127.0.0.1:59648, client runtime removed)`. Afterwards `netstat -ano \| grep LISTEN \| grep -E ':(4234\|4237\|59648) '` printed nothing (EXIT 1): the `webServer` teardown left no orphan, forked server included. |
+| 8 | `WEBSITE_DEV_PORT=4234 WEBSITE_BUILT_PORT=4237 npm run test:dev` (after step 5's head build) | **One run only** (corrected in Round 2: the tester's fresh runs failed 2 of 3, M-1). EXIT 0, `14 passed (1.0m)`: all 7 `dev` and all 7 `built`. `[WebServer] Website dev preview: http://127.0.0.1:4234 (next dev on 127.0.0.1:59648, client runtime removed)`. Afterwards `netstat -ano \| grep LISTEN \| grep -E ':(4234\|4237\|59648) '` printed nothing (EXIT 1): the `webServer` teardown left no orphan, forked server included. |
 | 9 | Manual check, below | Passed |
 | 10 | `npm audit --audit-level=high` | EXIT 0, "found 0 vulnerabilities". No lockfile in the diff. |
 
@@ -290,7 +290,7 @@ None. No schema or data change; no database touched.
 | (3) The 404 identified: `/undefined` and `/favicon.ico`; both on the old site and in `out/`, so out of scope | Owner request (3) | Done (left, as planned) | "The 404s" section above; T2 allow-list of exactly two URLs |
 | `out/` byte-identical to base (sha256 of every file) | Owner hard constraint | Done | Step 5: 168 files, `diff` empty, twice |
 | Scripts in `out/` run in place, synchronously, as now | Owner hard constraint | Done | `out/` byte-identical; T2 `built` home state; T1.2 for the dev path (order, neighbours, no `async`/`defer`, `type="module"` and `integrity` kept) |
-| `website/design/` unchanged; design check passes | Owner hard constraint | Done | `git diff` empty; `npm run design:check` (git ref) EXIT 0; `--source-dir` form fails on base identically (CRLF), see step 4 |
+| `website/design/` unchanged; design check passes | Owner hard constraint | Done for the git-ref form; plan 5.2 step 4 as written (`--source-dir`) EXIT 1 on head and base (m-3) | `git diff` empty; `npm run design:check` (git ref) EXIT 0; `--source-dir` form fails on base identically (CRLF), see step 4 |
 | Not done with `suppressHydrationWarning` | Owner hard constraint | Done | `git grep -n suppressHydrationWarning -- website packages` finds nothing (the word appears only in this folder's records); the approach removes the runtime |
 | Dev preview shown not to reach the static build (T1.7) | Owner hard constraint | Done | T1.7 (a), (b), (c) pass; step 5 byte identity |
 | Dev preview fails closed on an unknown runtime shape (T1.5) | P-5 | Done | T1.5 passes (four shapes, each 500 naming its trace; clean fixture 200); server test: 500 `text/plain`, logged |
@@ -300,6 +300,131 @@ None. No schema or data change; no database touched.
 | Ports 42xx only; 4210 to 4212 untouched; only own processes stopped | Owner request, `AGENTS.md` | Done | Ports 4234 to 4237 used; netstat before and after; only PIDs 20592/49984 (mine) stopped by PID; `npm test`'s own 4284/4285 noted (point 4) |
 | README and `phase-c-website.md` describe the new `npm run dev` | Docs | Done | `39c4bdd`; C-2 sentence in the README `npm run dev` paragraph |
 | C-1 lifecycle timeout exits non-zero naming port and PID | Plan approval | Done (code), live case NOT RUN | Code quoted above; reason given |
-| C-8 T2 output for both projects on the final head, netstat after teardown, step 9 | Plan approval | Done | Step 8 and step 9 |
+| C-8 T2 output for both projects on the final head, netstat after teardown, step 9 | Plan approval | Open (M-1), see Round 2 | Step 8 and step 9; tester's fresh runs 2 of 3 failed |
 
-Status: READY FOR TEST
+
+## Round 2: answer to test-report.md Round 1 (CHANGES NEEDED)
+
+- Head before this round: `062d527`. Commits this round:
+
+| SHA | Subject |
+| --- | --- |
+| `c56a796` | website-dev-hydration: Add failing test for a PORT that is not a port (red for m-2) |
+| `141df8d` | website-dev-hydration: Refuse a PORT that is not a port with one line (fix for m-2) |
+| `dc802ce` | website-dev-hydration: Correct the README on the dev 404's robots meta (m-1) |
+
+All checks below ran on `dc802ce`. The round-1 record above is kept; where it was wrong it is marked "corrected
+in Round 2" (point 5, the step 8 row, the design-check and C-8 coverage rows), and its old status line is removed.
+`test-report.md` is left untracked and unedited, as instructed.
+
+### M-1 (Major): `/favicon.ico` answers 500 under `npm run dev`. NOT FIXED: back to the architect
+
+**Reproduced.** Fresh preview on 4234 (`npx tsx scripts/dev-server.ts -p 4234`, internal port 51633), then four
+requests with `curl -s -o /dev/null -w '%{http_code}'` (the labels in my first printout were mangled by Git Bash's
+path conversion; the codes in order were):
+
+```
+/favicon.ico 500
+/favicon.ico 500
+/            200
+/favicon.ico 404
+next dev log: ⨯ Error: Page "/[[...path]]/page" is missing param "/[[...path]]" in "generateStaticParams()", which is
+              required with "output: export" config.   page: '/favicon.ico'   GET /favicon.ico 500 in 772ms
+              (twice), then GET /favicon.ico 404 in 17ms
+```
+
+**It predates the preview.** The same four requests against plain `next dev`
+(`node node_modules/next/dist/bin/next dev -p 4238 -H 127.0.0.1`, my own process, PID 35996 with fork 34780,
+stopped afterwards with `taskkill /PID 35996 /T /F`): `500, 500, 200, 404`, with the same "missing param" error
+in its log. It is `next dev`'s catch-all route (`src/app/[[...path]]/page.tsx`, `output: "export"`) answering a
+path it has no static param for, until `/` has been rendered once. The preview passes status 500 or above
+through unchanged, as plan section 3 and T1.6 require.
+
+**How often T2 fails.** It is a race between the browser's own favicon request and the first render of `/`.
+My three fresh runs on `dc802ce` passed (`WEBSITE_DEV_PORT=4234 WEBSITE_BUILT_PORT=4237 npm run test:dev`):
+
+```
+run 1 EXIT 0 | next dev on 127.0.0.1:55093 | 14 passed (1.1m) | GET /favicon.ico 404
+run 2 EXIT 0 | next dev on 127.0.0.1:51896 | 14 passed (1.1m) | GET /favicon.ico 404
+run 3 EXIT 0 | next dev on 127.0.0.1:56055 | 14 passed (1.1m) | GET /favicon.ico 404
+netstat after each run: nothing on 4234 or 4237
+```
+
+The tester's three fresh runs failed 2 of 3, each only on `console errors outside the allow-list` =
+`500 … @ http://127.0.0.1:4234/favicon.ico`. 3 of 3 passes on my side do not make it reliable, so M-1 stands.
+
+**Why I stop instead of fixing it.** Each fix I can see goes beyond `plan.md` and `plan-approval.md`. The approval
+says a state that neither file foresees is a stop. Plan 2.4 lets the favicon error through only because it is the
+same 404 on dev, `out/` and the old site, and a 500 is not that.
+
+1. **Widen T2's allow-list to any status for `/favicon.ico`.** Plan 5.1's wording ("an allow-list of exactly two
+   URLs … Any other 4xx or 5xx fails") is by URL, so this fits its letter. But it accepts a 500 that is not design
+   parity and that the developer still sees in the console. It loosens a test that was red-first to get green (P-6).
+   Touches only `dev-tests/hydration.spec.ts`.
+2. **The preview answers `/favicon.ico` itself with a 404, as `out/` does.** This is new preview behaviour (the
+   coordinator names it as an architect decision). Touches `scripts/dev-server.ts` or `src/dev/preview-html.ts`,
+   plus a test.
+3. **Fix the catch-all so `next dev` answers 404 for paths it has no param for.** This changes
+   `src/app/[[...path]]/page.tsx` or `next.config.ts`, which is on the build path. It needs `out/` byte identity
+   proven again, and it is outside plan section 4 (C-4).
+4. **Warm `/` before the browser loads it in T2** (for example `webServer.url` pointing at `/`, which it already
+   does, or an explicit warm-up request). This only narrows the race in the test; the developer still sees the
+   500 on a cold server. Not a fix.
+
+The choice is the architect's. I have changed nothing for M-1.
+
+### m-1 (Minor): README states the dev 404's robots meta backwards. Fixed in `dc802ce`
+
+Checked against the fresh preview: `curl -s http://127.0.0.1:4234/nope | grep -o '<meta name="robots"[^>]*>'` printed
+`<meta name="robots" content="noindex"/>` and `<meta name="robots" content="noindex, follow"/>`;
+`grep -o '<meta name="robots"[^>]*>' out/404.html` printed `<meta name="robots" content="noindex, follow"/>`.
+The README now says the dev 404 page "has an extra `<meta name="robots" content="noindex"/>` before the
+`noindex, follow` one that `out/404.html` has". Plan 2.5 (line 158) has the same wrong wording; correcting
+`plan.md` is the architect's.
+
+### m-2 (Minor): `PORT=abc` printed a raw stack. Fixed
+
+- Red `c56a796`: new test "takes the port from -p, else PORT, else 3000, and refuses a PORT that is not a port".
+  `npx vitest run test/dev-preview.test.ts`: EXIT 1, `TypeError: publicPort is not a function`,
+  `Tests 1 failed | 13 passed (14)`.
+- Fix `141df8d`: `publicPort(args, env)` in `scripts/dev-server.ts` returns `-p`, else `PORT`, else 3000. A `PORT`
+  that is not an integer from 1 to 65535 throws `dev-server: PORT must be a port number from 1 to 65535, not "<value>"`.
+  `main()` prints that one line and exits 2, as it does for a bad `-p`. My choice, stated: an empty `PORT=""` is
+  refused too, not treated as unset.
+- Green: `npx vitest run test/dev-preview.test.ts`: EXIT 0, `Tests 14 passed (14)`. `npm run typecheck`: EXIT 0.
+  `PORT=abc npx tsx scripts/dev-server.ts`: `dev-server: PORT must be a port number from 1 to 65535, not "abc"`,
+  EXIT 2; nothing left listening.
+
+### m-3 (Minor, pre-existing): plan 5.2 step 4 as written exits 1, on head and on base
+
+`npm run design:check -- --source-dir "D:\work\DigitalHub\New Website\DH-WEBSITE-main"` exits 1 on this head and
+on base `c061465` alike, with `Error: js/hero-fluid.js: line 7 is not "import WebGLFluid from \"./webgl-fluid-lib.js?v=26\";"`.
+The source checkout's file has CRLF line endings. Step 4 as written is therefore **not a pass**. The git-ref form,
+`npm run design:check` (what CI's `website` job runs), exits 0, and `website/design/` is unchanged. The step 4 and
+coverage rows above now say this. Not caused by this change, and not fixed here (the design check script is outside
+plan section 4).
+
+### What ran on `dc802ce`, and what did not
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run test/dev-preview.test.ts` | EXIT 0, 14 passed |
+| `npm run typecheck` | EXIT 0 |
+| `npm test` | EXIT 0, `Test Files 28 passed (28)`, `Tests 517 passed \| 1 skipped (518)` (one more test than round 1: the m-2 test) |
+| `npm run test:dev`, 3 fresh runs | 3 of 3 EXIT 0, 14 passed each (M-1 stands on the tester's 2 of 3 failures) |
+| M-1 repro, preview and plain `next dev` | 500, 500, 200, 404 on both |
+| `PORT=abc` | one line, EXIT 2 |
+| `npm run build` and `out/` hash | NOT RUN this round: no build-path file changed (`git diff --name-only 062d527 dc802ce`: `website/README.md`, `website/scripts/dev-server.ts`, `website/test/dev-preview.test.ts`). The round-1 identity holds (T1.7 still passes). CI job `website` builds. |
+| `test:browser`, `compare:sections`, `npm audit` | NOT RUN this round, for the same reason; `out/` and dependencies are unchanged since round 1 |
+| Step 9 manual check | NOT RUN this round: the proxy, upstream and lifecycle code are unchanged (only `publicPort` was added); round 1 and the tester's round 1 cover it |
+
+Processes and ports this round: my own preview (tree from PID 57900, stopped with `taskkill /PID 57900 /T /F`),
+my plain `next dev` on 4238 (PID 35996, tree-killed), and the three `test:dev` runs. Ports used: 4234, 4237, 4238
+and OS-assigned internal ports. 4210 to 4212 were not touched. Final netstat:
+
+```
+$ netstat -ano | grep LISTEN | grep -E ':(423[4-9]|4284|4285|55093|51896|56055|51633) '
+(no output; EXIT 1)
+```
+
+Status: BACK TO ARCHITECT
