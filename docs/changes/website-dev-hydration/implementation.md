@@ -427,4 +427,271 @@ $ netstat -ano | grep LISTEN | grep -E ':(423[4-9]|4284|4285|55093|51896|56055|5
 (no output; EXIT 1)
 ```
 
-Status: BACK TO ARCHITECT
+(Round 2 ended `BACK TO ARCHITECT` for M-1; its status line is replaced by Round 3's below.)
+
+## Round 3: plan revision 2 (M-1 fixed by warm-up and one retry)
+
+- Plan: `plan.md` revision 2, `plan-review.md` Round 3 APPROVED, `plan-approval.md` "Round 2" APPROVED with
+  conditions C-1 to C-14 (committed as `315ba7a`). `test-report.md` stays untracked and unedited.
+- Base (C-3): after `git fetch`, `git rev-parse origin/rebuild/dotnet-platform` and
+  `git merge-base HEAD origin/rebuild/dotnet-platform` both print `c061465fdd75b5d93c9581f90f886f5697c584c5`. No rebase.
+- Every check below ran on `3a0bc63` (the code head). Later commits change only this record.
+
+### Commits this round
+
+| SHA | Subject | Condition |
+| --- | --- | --- |
+| `6ef4ae7` | website-dev-hydration: Add failing test for next dev's unknown-path 500 after an edit | T1.10 red (C-5, C-11 case) |
+| `00972e6` | website-dev-hydration: Retry next dev's unknown-path 500 once after rendering / | Fix, plan 3 "Unknown-path 500", C-11 |
+| `ad98b2d` | website-dev-hydration: Require 404 in T2's failed-request check too | C-12 (R3-m2) |
+| `3a0bc63` | website-dev-hydration: Document the dev preview's retry of next dev's 500 | C-14 (R3-m4) |
+
+The red commit `6ef4ae7` sits on `315ba7a` (which is `d3b812c` plus the three plan files), before the retry code (C-5, C-10).
+
+### What changed, by revision 2's scope
+
+| File | Change |
+| --- | --- |
+| `website/scripts/dev-server.ts` | Inside `createPreviewServer` only (C-4). New option `retryTimeoutMs` (default **120 000 ms = 120 s**, at least 60 s and under T2's 180 s `webServer` timeout, C-11). For a `GET` or `HEAD` whose first answer is 500 or above, whatever the content type, the answer is discarded (`resume()`), one `GET /` warm-up is sent (`accept: text/html`, child `Host`, `accept-encoding: identity`) and read to its end whatever its status, then the original request is repeated once with the same method, path and headers, minus `content-length`/`transfer-encoding`, and **no body** (`request.end()` with nothing). The retry's answer goes through the unchanged `deliver` path (HTML 200/404 stripped, 500 and above passed through, other types piped). One log line per retry: `dev-server: next dev answered <first> for <path>; rendered / (<warm-up status>) and retried: <retry status>`. A connection error on the warm-up or the retry answers **502**, and no answer within `retryTimeoutMs` (until the warm-up's end, or until the retry's headers) answers **504**; both send one plain-text line `dev-server: warm-up GET / for <path> failed: <reason>` or `dev-server: retry <METHOD> <path> failed: <reason>` (reason `no answer in <ms> ms` for 504) and log the same line. Other methods are never retried. No cache, no loop, no hard-coded path. |
+| `website/test/dev-preview.test.ts` | T1.10 (a) to (g), against a stub child that copies plan 2.6. |
+| `website/dev-tests/hydration.spec.ts` | C-12 only: the failed-request check now keeps a line only if it starts with `404 ` **and** the URL is one of the two allowed paths. The allow-list is still exactly `/undefined` and `/favicon.ico` (C-4, C-6). |
+| `website/README.md` | C-14 sentence in the `npm run dev` paragraph: a 500 from `next dev` on GET or HEAD is retried once after rendering `/`; an unknown path then gets `next dev`'s own 404; if the retry succeeds the first 500 shows only in the terminal, as `dev-server: next dev answered 500 for <path>; rendered / (<status>) and retried: <status>`; a repeating render error still shows the overlay; a failed warm-up or retry answers 502 (or 504 after 120 s) naming the stage. |
+
+`git diff --name-only c061465 HEAD` lists only files in plan section 4 and this folder's records:
+`docs/phase-c-website.md`, `website/README.md`, `website/dev-tests/hydration.spec.ts`, `website/package.json`,
+`website/playwright.dev.config.ts`, `website/scripts/dev-server.ts`, `website/src/dev/preview-html.ts`,
+`website/test/dev-preview.test.ts`, and `docs/changes/website-dev-hydration/*`. No `src/app/*`, `next.config.ts`,
+`src/build/*`, design, blocks, workflow, `expected.json` or lockfile change (C-4).
+
+T1.10 adds two cases beyond the plan's list, both for C-11: (f) the stub drops the connection on `/` (required by
+C-11) and (g) the stub never answers `/`, with `retryTimeoutMs: 300` (the 504 path).
+
+### Red: T1.10 (C-5)
+
+At `6ef4ae7` (no retry code yet), `npx vitest run test/dev-preview.test.ts`, EXIT 1 (`SCRATCH\dev\r3-t1-red.log`):
+
+```
+     × T1.10 (a) answers an unknown path with next dev's own 404 after one warm-up and one retry, and logs the 500
+     × T1.10 (b) retries again after the next edit: nothing is cached
+     × T1.10 (c) keeps a real render error at 500, with the retry's own body, after one warm-up and one retry
+     × T1.10 (e) retries a non-HTML path the same way
+     × T1.10 (f) answers 502 naming the warm-up when next dev drops it, and does not retry
+     × T1.10 (g) answers 504 naming the warm-up when next dev does not answer in time
+AssertionError: expected 500 to be 404 // Object.is equality          (a: the 500 was passed through)
+AssertionError: expected 500 to be 404 // Object.is equality          (b)
+AssertionError: expected '<!DOCTYPE html>…' to be '<!DOCTYPE html>…'    (c: the first body, not the retry's)
+AssertionError: expected 500 to be 404 // Object.is equality          (e)
+AssertionError: expected 500 to be 502 // Object.is equality          (f)
+AssertionError: expected 500 to be 504 // Object.is equality          (g)
+ Test Files  1 failed (1)
+      Tests  6 failed | 15 passed (21)
+```
+
+(d), "never retries a POST", passed in red as well, as expected: the old code never retried anything. T1.10 (a) fails
+for the reason the plan gives, the 500 passed through.
+
+### Green: plan 5.2 steps 1 to 11 on `3a0bc63`
+
+| Step | Command | Result |
+| --- | --- | --- |
+| 1 | `npm ci` | EXIT 0 (captured directly this time), "added 106 packages, and audited 107 packages in 11s", "found 0 vulnerabilities"; `git status --short` afterwards shows only the untracked `test-report.md` |
+| T1 | `npx vitest run test/dev-preview.test.ts` | EXIT 0, `Tests 21 passed (21)` |
+| 2 | `npm run typecheck` | EXIT 0 |
+| 3 | `npm test` | EXIT 0, `Test Files 28 passed (28)`, `Tests 524 passed \| 1 skipped (525)` (the 1 skip is the existing one; this round adds 7 tests) |
+| 4 | `npm run design:check` (git ref) | EXIT 0: "Loading order: all 10 design sets match the 29 old pages they come from." "All 25 files match: 24 identical, 1 ported with the recorded change." `git diff --quiet c061465fdd75b5d93c9581f90f886f5697c584c5 HEAD -- website/design`: EXIT 0. (The `--source-dir` form is not used, plan 5.2 step 4 / m-3: it exits 1 on base and head alike for CRLF; not counted as a pass.) |
+| 5 | Clean tree first (C-13): `git status --short` printed only `?? docs/changes/website-dev-hydration/test-report.md`. Then `rm -rf out`, `CONTENT_SOURCE=snapshot PUBLIC_SITE_URL=https://digitalhub.com.eg PUBLIC_FORMS_API_URL=http://127.0.0.1:5098 npm run build`, `find . -type f -print0 \| sort -z \| xargs -0 sha256sum > r3-out-head.txt`, `diff out-base.txt r3-out-head.txt` | Build EXIT 0, "25 pages, plus error pages: 404.html, 500.html", "Static HTML: no page contains Next's client runtime…", "Build output checks passed." 168 files. `diff` EXIT 0, no output. **`out/` byte-identical to base `c061465`.** `out-base.txt` is round 1's base build of `c061465` (`git archive c061465`, same environment), and the merge-base is still `c061465`. Repeated after the consent build: `diff out-base.txt r3-out-head2.txt` EXIT 0. `git status --short` after the builds: only `test-report.md`. |
+| 6 | `PLAYWRIGHT_CHANNEL=chrome WEBSITE_TEST_PORT=4235 npm run test:browser` | Default build: EXIT 0, `4 passed`, `25 skipped` (the consent tests). Consent build (`SNAPSHOT_SETTINGS_FIXTURE=consent`): EXIT 0, `28 passed`, `1 skipped`. All 29 pass across the two builds. Default `out/` rebuilt and re-hashed equal to base. |
+| 7 | `SECTION_COMPARE_PORT=4236 npm run compare:sections` | EXIT 0: "104/119 sections match; 15 accepted; 0 failures (including chrome)." |
+| 8 | `WEBSITE_DEV_PORT=4234 WEBSITE_BUILT_PORT=4237 npm run test:dev`, five times, each on a fresh server, with the tightened spec (C-12) | **5 of 5 EXIT 0, 14 passed each**, output below |
+| 9 | M-1 deterministic check | Passed, below |
+| 10 | Manual check | Passed, below |
+| 11 | `npm audit --audit-level=high` | EXIT 0, "found 0 vulnerabilities" |
+| extra | `semgrep scan` with CI's configs over `scripts/dev-server.ts`, `test/dev-preview.test.ts`, `dev-tests/hydration.spec.ts` | EXIT 0, results 0, errors 0 |
+
+### Step 8: five fresh T2 runs (C-8)
+
+`SCRATCH\dev\r3-t2-summary.txt`, as printed. "listeners" is the count of `netstat -ano | grep LISTEN` lines on the
+named ports; the favicon lines are `next dev`'s own log for `/favicon.ico`:
+
+```
+before run 1: 0 listeners on 4234/4237
+run 1 EXIT 0
+[WebServer] Website dev preview: http://127.0.0.1:4234 (next dev on 127.0.0.1:62654, client runtime removed)
+  14 passed (1.1m)
+GET /favicon.ico 404
+after run 1: netstat 0 listeners on 4234/4237/62654
+before run 2: 0 listeners on 4234/4237
+run 2 EXIT 0
+[WebServer] Website dev preview: http://127.0.0.1:4234 (next dev on 127.0.0.1:65329, client runtime removed)
+  14 passed (1.1m)
+GET /favicon.ico 404
+after run 2: netstat 0 listeners on 4234/4237/65329
+before run 3: 0 listeners on 4234/4237
+run 3 EXIT 0
+[WebServer] Website dev preview: http://127.0.0.1:4234 (next dev on 127.0.0.1:51034, client runtime removed)
+  14 passed (1.1m)
+GET /favicon.ico 404
+after run 3: netstat 0 listeners on 4234/4237/51034
+before run 4: 0 listeners on 4234/4237
+run 4 EXIT 0
+[WebServer] Website dev preview: http://127.0.0.1:4234 (next dev on 127.0.0.1:57287, client runtime removed)
+  14 passed (1.1m)
+GET /favicon.ico 404
+after run 4: netstat 0 listeners on 4234/4237/57287
+before run 5: 0 listeners on 4234/4237
+run 5 EXIT 0
+[WebServer] Website dev preview: http://127.0.0.1:4234 (next dev on 127.0.0.1:59254, client runtime removed)
+  14 passed (1.1m)
+[WebServer] dev-server: next dev answered 500 for /favicon.ico; rendered / (200) and retried: 404
+GET /favicon.ico 500
+GET /favicon.ico 404
+after run 5: netstat 0 listeners on 4234/4237/59254
+```
+
+Run 5 hit M-1's race for real: `next dev` answered the browser's favicon request with 500, the preview rendered `/`
+and retried, and the browser got 404. The spec's two checks (console and failed requests, both 404-only) passed.
+Every run left 4234, 4237 and its internal port closed: no orphan.
+
+### Step 9: M-1 check, deterministic (C-8, C-13)
+
+Fresh `npm run dev -- -p 4234` in a Terminal-panel tab (script: `CONTENT_SOURCE=snapshot`,
+`PUBLIC_SITE_URL=http://127.0.0.1:4234`), `Website dev preview: http://127.0.0.1:4234 (next dev on 127.0.0.1:56117, client runtime removed)`.
+`curl` in Git Bash with `MSYS_NO_PATHCONV=1`:
+
+```
+/favicon.ico (before any page): 404           (500 on d3b812c)
+  [append "// temporary edit, plan 5.2 step 9" to website/src/content/site.ts; wait 2 s]
+/favicon.ico (after edit): 404
+  [append a second comment line, to re-arm: the favicon retry had rendered /; wait 2 s]
+/nope (after edit): 404
+```
+
+Server log, as printed (the `/` lines are the warm-ups):
+
+```
+ GET /favicon.ico 500 in 662ms
+ GET / 200 in 814ms
+dev-server: next dev answered 500 for /favicon.ico; rendered / (200) and retried: 404
+ GET /favicon.ico 404 in 17ms
+✓ Compiled in 14ms
+ GET /favicon.ico 500 in 449ms
+ GET / 200 in 587ms
+dev-server: next dev answered 500 for /favicon.ico; rendered / (200) and retried: 404
+ GET /favicon.ico 404 in 14ms
+✓ Compiled in 5ms
+ GET /nope 500 in 1180ms
+ GET / 200 in 697ms
+dev-server: next dev answered 500 for /nope; rendered / (200) and retried: 404
+ GET /nope 404 in 135ms
+```
+
+Then a third comment line, wait 2 s, and `/` loaded in headed installed Chrome (`SCRATCH\dev\console-check.mjs`, 1440x900):
+
+```
+{"status":200,
+ "consoleErrors":["Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:4234/undefined",
+                  "Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:4234/favicon.ico"],
+ "failed":["404 http://127.0.0.1:4234/undefined"]}
+```
+
+Only the two allowed 404s. (In that load the page rendered before the favicon request, so `next dev` answered 404
+directly: `GET / 200`, `GET /undefined 404`, `GET /favicon.ico 404`.) Then the edit was reverted:
+
+```
+$ git checkout -- website/src/content/site.ts
+$ git status --short -- website/src packages/blocks/src        (from the repository root)
+(no output)
+```
+
+Ctrl+C sent to the tab; then `netstat -ano | grep LISTEN | grep -E ':(4234|56117) '` printed nothing (EXIT 1).
+
+### Step 10: manual check (C-8, C-13)
+
+Fresh `npm run dev -- -p 4234` in a new tab: `next dev on 127.0.0.1:61846`. Headed installed Chrome, 1440x900, reduced motion off.
+
+1. **Hero not blank.** `/` 200; after 6 s
+   `{"dhIntro":"play","html":"lenis lenis-smooth nav-shown","h1":"h1-wrap ready","canvases":["1440x900","1425x900"],"next":0}`;
+   console: the two 404s only. Screenshot `SCRATCH\dev\r3-manual-hero.png` (nav, headline, sub-line, particle field, partner strip).
+   The server log shows the retry working on this real browser load: `GET /favicon.ico 500`, `GET / 200`,
+   `dev-server: next dev answered 500 for /favicon.ico; rendered / (200) and retried: 404`, `GET /favicon.ico 404`.
+2. **Edit and reload.** Before: `{"status":200,"contains":false,"needle":"Agent network EDITPROBE"}`. With
+   `packages/blocks/src/sections/ServiceHero.tsx:25` changed to `Agent network EDITPROBE · active`:
+   `{"status":200,"contains":true,...}`. Reverted with `git checkout --`; `git status --short -- website/src packages/blocks/src`:
+   no output; reload: `{"status":200,"contains":false,"needle":"EDITPROBE"}`.
+3. **Render error shows Next's overlay (required).** `throw new Error("manual render error probe");` added at
+   `src/app/privacy-careers/page.tsx:12`. `curl -D -`: `HTTP/1.1 500 Internal Server Error`. Server log:
+   `GET /privacy-careers 500`, `GET / 200`, `dev-server: next dev answered 500 for /privacy-careers; rendered / (200) and retried: 500`,
+   `GET /privacy-careers 500`: a repeating render error stays 500 after the one retry. Chrome:
+   `{"status":500,"overlay":{"portal":true,"mentionsError":true,...},"websockets":["ws://127.0.0.1:4234/_next/hmr?id=kM2CgW_FLyDny73fb9W3o"]}`.
+   Screenshot `SCRATCH\dev\r3-manual-overlay.png`: "Runtime Error / Server", "manual render error probe",
+   `src\app\privacy-careers\page.tsx (12:9) @ PrivacyCareers`. Reverted with `git checkout --`;
+   `git status --short -- website/src packages/blocks/src`: no output; `curl` 200, 0 `/_next/` lines, `<h1>Applying to Digital Hub</h1>`.
+4. **Stop with Ctrl+C.** Sent to the tab; `netstat -ano | grep LISTEN | grep -E ':(4234|61846) '` printed nothing (EXIT 1).
+
+### Final checks
+
+```
+$ netstat -ano | grep LISTEN | grep -E ':(423[4-9]|4284|4285) '
+(no output; EXIT 1)
+$ git status --short
+?? docs/changes/website-dev-hydration/test-report.md
+```
+
+Processes this round: only my own: the five `test:dev` runs (Playwright's `webServer` teardown) and the two
+Terminal-panel servers (stopped with Ctrl+C, tabs closed). Ports used: 4234 to 4237 and OS-assigned internal ports.
+4210 to 4212 were not touched (C-9).
+
+### Conditions C-1 to C-14
+
+| Condition | How it is met |
+| --- | --- |
+| C-1 lifecycle timeout | Code unchanged since round 1; quoted in "C-1: the lifecycle timeout path". The tester ran the live case in test round 1 (exit 1 naming port 64837 and child PID 44248). |
+| C-2 README on `__next` | Unchanged sentence in the `npm run dev` paragraph. |
+| C-3 base | Merge-base `c061465` named and built; no rebase. |
+| C-4 scope | File list above; allow-list unchanged. |
+| C-5 red first | `6ef4ae7` before `00972e6`; red run quoted; (a) fails because the 500 is passed through. |
+| C-6 the 404s | See below. |
+| C-7 browser context | Unchanged config: Chrome, 1440x900, `reducedMotion: 'no-preference'`, no touch. |
+| C-8 local checks | Steps 8, 9 and 10 above. |
+| C-9 ports and processes | Final checks above. |
+| C-10 commits | Subjects prefixed, imperative, with the trailer; red before fix. |
+| C-11 failure modes | 502 on connection error (T1.10 (f): stub request log `GET /favicon.ico`, `GET /`, no retry), 504 after `retryTimeoutMs` (T1.10 (g)); timeout value 120 s; one-line body and log naming the stage and path; no body replayed. |
+| C-12 404 in both checks | `ad98b2d`; five runs used it. |
+| C-13 clean tree | Quoted after each revert in steps 9 and 10, and before step 5's build. |
+| C-14 README on the retry | `3a0bc63`. |
+
+### The 404s on `/` (C-6)
+
+Both 404s remain on `/` under `npm run dev` and in the shipped `out/`, and both are on the old site too:
+`GET /undefined` from the locked `website/design/js/webgl-fluid-lib.js:1495` (removing it needs an owner
+exception to the design lock), and `GET /favicon.ico`, the browser's own request (a favicon needs a design decision
+that changes `out/`). The dev-only `500 /favicon.ico` of test round 1 (M-1) is fixed by the preview's warm-up and
+one retry: the favicon is now a 404 under `npm run dev`, as in `out/`. The pull request description must carry
+this paragraph.
+
+### Coverage table (Round 3, on `3a0bc63`)
+
+| Item | Source | Status | Evidence |
+| --- | --- | --- | --- |
+| Shipped `out/` free of the script-tag and hydration errors, served statically on 42xx | Owner request, "first confirm" | Done | T2 `built` project 7 of 7 in all five runs; round 1 red run |
+| (1) No "Encountered a script tag" under `npm run dev` | Owner request (1) | Done | T2 `dev` 7 of 7 in five runs |
+| (2) No hydration or attribute mismatch; the scripts' work survives on `/` | Owner request (2) | Done | T2 test 7 in five runs; step 10 item 1 |
+| Body and html classes in dev equal `out/` on six pages | Owner request (2) | Done | T2 tests 1 to 6 in five runs; T1.3 |
+| (3) The 404s identified and left as design parity; the dev-only `500 /favicon.ico` fixed | Owner request (3), test-report M-1 | Done | C-6 section; step 9 curl and log; run 5 of step 8; T1.10 |
+| `out/` byte-identical to base | Owner hard constraint | Done | Step 5: 168 files, `diff` empty, twice |
+| Scripts in `out/` run in place, synchronously | Owner hard constraint | Done | Byte identity; T2 `built`; T1.2 |
+| `website/design/` unchanged; design check | Owner hard constraint | Done (git-ref form) | Step 4; the `--source-dir` form exits 1 on base and head (CRLF, m-3), not counted |
+| Not done with `suppressHydrationWarning` | Owner hard constraint | Done | `git grep -n suppressHydrationWarning -- website packages`: nothing |
+| Dev preview does not reach the static build | Owner hard constraint | Done | T1.7; step 5 |
+| Fails closed on unknown runtime shapes | P-5 | Done | T1.5; T1 21 of 21 |
+| Unknown-path 500 retried once after rendering `/`; real render error still 500 with overlay; failures 502/504 | Plan rev. 2, C-11 | Done | T1.10 (a) to (g); step 9; step 10 item 3 |
+| Error overlay and WebSocket through the preview | Design | Done | Step 10 item 3 |
+| Red tests first | P-4, C-5 | Done | Round 1 (T1, T2), round 2 (m-2), round 3 (T1.10) |
+| typecheck, `npm test`, `test:browser` (29), `compare:sections` (119), `npm audit` | Website checks | Done | Steps 2, 3, 6, 7, 11 |
+| T2 passes on repeated fresh runs (C-8, C-12) | Test-report M-1 | Done | Step 8: 5 of 5 |
+| C-1 timeout exits non-zero naming port and PID | Plan approval | Done | Code quoted; live case run by the tester in round 1 |
+| `PORT` that is not a port refused in one line | Test-report m-2 | Done | Round 2 (`c56a796`, `141df8d`); in `npm test` |
+| README and `phase-c-website.md` | Docs, C-2, C-14 | Done | `39c4bdd`, `dc802ce`, `3a0bc63` |
+| Ports and processes | C-9 | Done | Final checks |
+
+Status: READY FOR TEST
