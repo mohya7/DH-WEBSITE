@@ -22,6 +22,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "playwright test",
+    "test:dev": "playwright test -c playwright.dev.config.ts",
     "compare:sections": "node tools/section-compare/run.mjs",
     "compare:screenshots": "node tools/screenshot-parity/compare.mjs"
   },
