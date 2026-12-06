@@ -69,15 +69,42 @@ const withoutBody = (method: string | undefined, status: number) => method === "
  * The preview proxy, not yet listening. Forwards to 127.0.0.1:<upstreamPort>
  * only, with Host rewritten to it and accept-encoding: identity, so an HTML
  * body can be read before it is rewritten.
+ *
+ * Unknown-path 500 (plan 2.6): `next dev` answers any path it has no static
+ * param for with 500 until a page has rendered, and again after every edit.
+ * For a GET or HEAD answered with 500 or above, the preview discards that
+ * answer, renders / once, and repeats the request once, with no body. The
+ * second answer is handled by the normal rules, so a real render error is
+ * still 500 with Next's overlay. Every retry is logged on one line. A warm-up
+ * or retry that fails answers 502, or 504 after retryTimeoutMs, naming the
+ * stage; it never turns into a success.
  */
-export function createPreviewServer({ upstreamPort, log = (line: string) => console.log(line) }: { upstreamPort: number; log?: (line: string) => void }): http.Server {
+export function createPreviewServer({
+  upstreamPort,
+  log = (line: string) => console.log(line),
+  retryTimeoutMs = 120_000,
+}: {
+  upstreamPort: number;
+  log?: (line: string) => void;
+  /** Time limit for the warm-up and for the retry, each. Long enough for a first compile of /. */
+  retryTimeoutMs?: number;
+}): http.Server {
   const upstreamHost = `127.0.0.1:${upstreamPort}`;
   const reported = new Set<string>();
 
   const server = http.createServer((req, res) => {
     const pathAndQuery = targetPath(req.url);
     const headers = { ...req.headers, host: upstreamHost, "accept-encoding": "identity" };
-    const upstream = http.request({ host: "127.0.0.1", port: upstreamPort, method: req.method, path: pathAndQuery, headers }, (upstreamRes) => {
+    const retryable = req.method === "GET" || req.method === "HEAD";
+
+    const fail = (status: 502 | 504, line: string) => {
+      log(line);
+      if (res.headersSent) return res.destroy();
+      res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
+      res.end(`${line}\n`);
+    };
+
+    const deliver = (upstreamRes: http.IncomingMessage) => {
       const status = upstreamRes.statusCode ?? 502;
       const type = String(upstreamRes.headers["content-type"] ?? "");
       if (!type.startsWith("text/html") || withoutBody(req.method, status)) {
@@ -103,6 +130,54 @@ export function createPreviewServer({ upstreamPort, log = (line: string) => cons
         res.writeHead(decision.status, out);
         res.end(decision.body);
       });
+    };
+
+    /** One bounded request to next dev for the warm-up or the retry. It sends no body. */
+    const attempt = (label: string, options: http.RequestOptions, waitForEnd: boolean, onAnswer: (answer: http.IncomingMessage) => void) => {
+      let settled = false;
+      const settle = () => {
+        if (settled) return false;
+        settled = true;
+        clearTimeout(timer);
+        return true;
+      };
+      const timer = setTimeout(() => {
+        if (!settle()) return;
+        request.destroy();
+        fail(504, `dev-server: ${label} failed: no answer in ${retryTimeoutMs} ms`);
+      }, retryTimeoutMs);
+      const request = http.request({ host: "127.0.0.1", port: upstreamPort, ...options }, (answer) => {
+        if (!waitForEnd) {
+          if (settle()) onAnswer(answer);
+          return;
+        }
+        answer.resume();
+        answer.on("error", (error) => { if (settle()) fail(502, `dev-server: ${label} failed: ${error.message}`); });
+        answer.on("end", () => { if (settle()) onAnswer(answer); });
+      });
+      request.on("error", (error) => { if (settle()) fail(502, `dev-server: ${label} failed: ${error.message}`); });
+      request.end();
+    };
+
+    const warmUpAndRetry = (firstStatus: number) => {
+      const warmUpHeaders = { host: upstreamHost, "accept-encoding": "identity", accept: "text/html" };
+      attempt(`warm-up GET / for ${pathAndQuery}`, { method: "GET", path: "/", headers: warmUpHeaders }, true, (warmUp) => {
+        const { "content-length": _length, "transfer-encoding": _encoding, ...retryHeaders } = headers;
+        attempt(`retry ${req.method} ${pathAndQuery}`, { method: req.method, path: pathAndQuery, headers: retryHeaders }, false, (retry) => {
+          log(`dev-server: next dev answered ${firstStatus} for ${pathAndQuery}; rendered / (${warmUp.statusCode}) and retried: ${retry.statusCode}`);
+          deliver(retry);
+        });
+      });
+    };
+
+    const upstream = http.request({ host: "127.0.0.1", port: upstreamPort, method: req.method, path: pathAndQuery, headers }, (upstreamRes) => {
+      const status = upstreamRes.statusCode ?? 502;
+      if (retryable && status >= 500) {
+        upstreamRes.resume();
+        warmUpAndRetry(status);
+        return;
+      }
+      deliver(upstreamRes);
     });
     upstream.on("error", () => {
       if (res.headersSent) return res.destroy();
