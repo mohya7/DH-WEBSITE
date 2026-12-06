@@ -92,8 +92,9 @@ const exported1643 =
   '<script>(self.__next_f=self.__next_f||[]).push([0])</script>' +
   '<script>self.__next_f.push([1,"1:\\"$Sreact.fragment\\"\\n2:\\"/_next/static/chunks/0oj_k98gemfd4.js\\"\\n"])</script></body></html>';
 
-const isRuntimeScript = (tag: string) => /\bsrc="\/_next\//.test(tag) || /\bid="_R_"/.test(tag) || tag === "<script>";
-const scriptTags = (html: string) => html.match(/<script\b[^>]*>/g) ?? [];
+const isRuntimeScript = (tag: string) => /\bsrc="\/_next\//.test(tag) || /\bid="_R_"/.test(tag) || /^<script>$/i.test(tag);
+// Case-insensitive, so an upper-case <SCRIPT> tag is counted too (CodeQL js/bad-tag-filter, alert 23).
+const scriptTags = (html: string) => html.match(/<script\b[^>]*>/gi) ?? [];
 const generic = "a Next identifier (__next, any case)";
 
 describe("the dev preview's HTML step", () => {
