@@ -70,7 +70,8 @@ for (const { path, bodyClasses, subpage } of pages) {
     expect.soft(seen.nextRequests.length, "requests to /_next/").toBe(0);
     const badErrors = seen.console.filter((message) => message.type === "error" && !(/^Failed to load resource: the server responded with a status of 404/.test(message.text) && allowedUrl(message.url, origin)));
     expect.soft(badErrors.map((message) => `${message.text.slice(0, 120)} @ ${message.url}`), "console errors outside the allow-list").toEqual([]);
-    expect.soft(seen.failed.filter((line) => !allowedUrl(line.slice(line.indexOf(" ") + 1), origin)), "4xx/5xx outside the allow-list").toEqual([]);
+    // Both checks require 404 for the two allowed paths: a 500 /favicon.ico fails here on its own (plan-approval C-12).
+    expect.soft(seen.failed.filter((line) => !(line.startsWith("404 ") && allowedUrl(line.slice(line.indexOf(" ") + 1), origin))), "4xx/5xx outside the allow-list").toEqual([]);
 
     const mainClass = await page.locator("main").first().getAttribute("data-body-class");
     expect.soft((mainClass ?? "").split(/\s+/).filter(Boolean), "the page's data-body-class").toEqual(bodyClasses);
