@@ -51,9 +51,17 @@ every runtime element and every design script of `/` verbatim, uses the case pag
 and trims page content between them. T1.4's 16.4.3 build fixture is copied verbatim from `strip-runtime.test.ts`
 (that file is not changed).
 
-### Points the tester should know (no scope change)
+### Departures from the plan's letter (reported to the tech lead; file set and server design unchanged)
 
-1. **T2's dev command adds `-H 127.0.0.1`.** The plan gives `npm run dev -- -p ${WEBSITE_DEV_PORT}`. My first red
+- **D-1, T2's dev command adds `-H 127.0.0.1`** (point 1 below). Plan 5.1 gives `npm run dev -- -p ${WEBSITE_DEV_PORT}`.
+- **D-2, `previewResponse` returns `{ status, body, traces }`**, not `{ status, body }`. The extra `traces` lets
+  `dev-server.ts` send a refused page as `text/plain` and log its path and traces once, as plan section 3 asks.
+- **D-3, two tests beyond T1.1 to T1.9** in `dev-preview.test.ts`: "names and explains each dev removal and trace",
+  and "answers a refused page with 500, as plain text naming the trace" (through the real proxy).
+
+### Points the tester should know
+
+1. **T2's dev command adds `-H 127.0.0.1` (D-1).** The plan gives `npm run dev -- -p ${WEBSITE_DEV_PORT}`. My first red
    run used exactly that, and plain `next dev` then bound `0.0.0.0`, answered `403` to
    `/__nextjs_font/geist-latin.woff2`, refused its own HMR WebSocket from the `127.0.0.1` origin, and **never
    hydrated**: no hydration or script-tag message, and the home state matched `out/`. The red run could not show
@@ -67,7 +75,7 @@ and trims page content between them. T1.4's 16.4.3 build fixture is copied verba
 3. **`design:check -- --source-dir` fails on base too, for line endings.** See step 4.
 4. **`npm test` opens 4284 and 4285.** The unchanged `test/screenshot-parity-browser.test.ts` listens there
    (netstat during the run: `127.0.0.1:4284` and `:4285`, PID 12032). Plan 5.2 step 3 is `npm test`; the ports are
-   that existing test's, not chosen by this change (GAP-LOCAL-PORTS, #89, addresses them). Closed afterwards.
+   that existing test's, not chosen by this change (GAP-LOCAL-PORTS, #89, addresses them). Closed afterwards (final netstat, "Final checks").
 5. **`/favicon.ico` under `next dev` answered 500 once.** In the T2 runs `next dev` answered it 404 (red log:
    `GET /favicon.ico 404 in 10ms`; green log: `GET /favicon.ico 404 in 9ms`), and T2's allow-list took it. In the
    manual run, right after the render-error step, the `next dev` log shows
@@ -81,7 +89,9 @@ and trims page content between them. T1.4's 16.4.3 build fixture is copied verba
 
 ```
 $ node --version; npm --version            -> v24.19.0, 11.17.0
-$ npm ci                                    -> "found 0 vulnerabilities"; git status clean afterwards
+$ npm ci 2>&1 | tail -8                     -> "found 0 vulnerabilities"; git status clean afterwards
+  (the exit code echoed then was tail's, not npm's; npm ci's own code was not captured. Every later npm,
+   tsx and Playwright command ran from that install, and no lockfile changed.)
 $ netstat -ano | grep LISTEN | grep -E ':(42[0-9][0-9]) '
   TCP 127.0.0.1:4210 ... LISTENING 27136
   TCP 127.0.0.1:4211 ... LISTENING 48612
@@ -128,7 +138,8 @@ used `out/` from the base build of step 5, copied into `website/out/`; it is byt
   7 passed (1.9m)
 ```
 
-Failing lines of the `dev` project, as printed (cut at 120 characters by the spec):
+Failing lines of the `dev` project, **condensed** (selected `Error:` and `+` lines of the log, grouped; the
+`...` lines are my summaries; messages cut at 120 characters by the spec; full output in the log file):
 
 ```
 Error: hydration or script-tag messages
@@ -200,6 +211,24 @@ Driven with a Playwright script in headed installed Chrome, 1440x900, reduced mo
 
 `git status --short` was empty after each edit was reverted.
 
+### Final checks
+
+```
+$ netstat -ano | grep LISTEN | grep -E ':(423[4-9]|4284|4285) '      (after closing the terminal tab)
+(no output; grep EXIT 1)
+
+$ semgrep scan --metrics=off --disable-version-check --quiet --json --timeout 30 \
+    --config p/javascript --config p/typescript --config p/csharp --config p/owasp-top-ten --config p/secrets \
+    website/scripts/dev-server.ts website/src/dev/preview-html.ts website/test/dev-preview.test.ts \
+    website/dev-tests/hydration.spec.ts website/playwright.dev.config.ts
+semgrep EXIT 0; errors 0; results 0
+```
+
+The configs are those of `.github/security/run-semgrep.sh`; `dev-tests/` and `playwright.dev.config.ts` are not
+in its roots, but were scanned here anyway. No new finding, so `known-findings.json` needs no entry.
+
+All checks above ran on `39c4bdd` (code identical to `a71b3d8`); later commits change only this record.
+
 ### C-1: the lifecycle timeout path (quoted)
 
 `website/scripts/dev-server.ts`, in `main()`:
@@ -225,8 +254,9 @@ Driven with a Playwright script in headed installed Chrome, 1440x900, reduced mo
 ```
 
 It runs on SIGINT, SIGTERM and the child's `exit`. The "still listening" branch was not triggered in any run
-(every stop closed the port); NOT RUN as a live case, because forcing `next dev` to survive `taskkill /T /F` is
-not possible without changing the code. Whether the Ctrl+C in step 9 reached this handler or `next dev` exited on
+(every stop closed the port). The live case is NOT RUN: not attempted (it could be provoked by a second process
+that binds the internal port the moment `next dev` dies). No CI job covers it, nor T2: both are local only
+(plan section 4, C-8); in CI only T1 guards the dev path, in the `website` job's "Tests" step. Whether the Ctrl+C in step 9 reached this handler or `next dev` exited on
 its own Ctrl+C first cannot be told from the output (the success path prints nothing); the observable result,
 both ports closed and no process left, is quoted above.
 
