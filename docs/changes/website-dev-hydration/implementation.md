@@ -694,4 +694,42 @@ this paragraph.
 | README and `phase-c-website.md` | Docs, C-2, C-14 | Done | `39c4bdd`, `dc802ce`, `3a0bc63` |
 | Ports and processes | C-9 | Done | Final checks |
 
+(Round 3's status line is replaced by Round 4's below.)
+
+## Round 4: CodeQL alert 23 on PR #94
+
+- Finding (coordinator, from CI on `f1ce78c`): CodeQL `js/bad-tag-filter`, alert 23, `website/test/dev-preview.test.ts:96`,
+  "This regular expression does not match upper case <SCRIPT> tags." It fails the "CodeQL" check. The other open
+  alerts listed for `refs/pull/94/merge` (`gh api .../code-scanning/alerts?ref=refs/pull/94/merge&state=open`) are on
+  files this change does not touch; alert 23 is the only one in a file of this change.
+- Fix, `20f5057` "website-dev-hydration: Match script tags case-insensitively in the T1 helper": in the test helpers,
+  `scriptTags` now uses `/<script\b[^>]*>/gi` and `isRuntimeScript` matches the bare tag with `/^<script>$/i`.
+  This widens what T1.2 compares (an upper-case tag is now counted on both sides) and weakens no assertion (P-6):
+  T1.2 still expects the same 12 design scripts. Check: on `<SCRIPT src="x"></SCRIPT><script>`, the new regex counts 2,
+  the old one 1.
+- **Non-test code has no such gap that matters, so it is unchanged.** `src/dev/preview-html.ts`'s one removal (`_R_ dev
+  bootstrap`) and the build's removals match `next dev`'s exact lower-case output on purpose (narrow patterns), but
+  anything they leave is caught by the traces, which fail closed. Checked with `previewResponse(200, page)` on
+  upper-case shapes (`npx tsx SCRATCH\dev\case.ts`):
+
+```
+500 ["the dev bootstrap (__next_r)","the HMR version (__nextHmr)","a Next identifier (__next, any case)"] <SCRIPT id="_R_">self.__next_r=...
+500 ["a /_next/ URL","a Next chunk path"]                                                               <SCRIPT src="/_next/static/chunks/a.js" ...
+500 ["the __next_f payload","a Next identifier (__next, any case)"]                                     <SCRIPT>(self.__next_f=...
+500 ["a Next global (__NEXT_)","a Next identifier (__next, any case)"]                                  <Script>self.__NEXT_X=1</Script>
+```
+
+  Every upper-case variant is refused with a named 500, never served to hydrate. `scripts/dev-server.ts` matches no
+  HTML tags. Making the removals case-insensitive would change behaviour beyond plan revision 2 and is not needed.
+- Verification on `20f5057`: `npx vitest run test/dev-preview.test.ts` EXIT 0, `Tests 21 passed (21)`;
+  `npm run typecheck` EXIT 0; `npm test` EXIT 0, `Tests 524 passed | 1 skipped (525)`. Only
+  `website/test/dev-preview.test.ts` changed (`git diff --stat f1ce78c 20f5057`: 1 file, 3 insertions, 2 deletions),
+  which is not on the build path, so the build, `out/` identity, the browser checks and T2 were not re-run (NOT RUN:
+  no build-path or runtime file changed; CI's `website` job builds and runs the tests). CodeQL itself is not
+  installed locally (`which codeql`: none); NOT RUN here, covered by the "CodeQL" check on the next push.
+- Ports: `npm test` opened 4284/4285 and closed them; final `netstat -ano | grep LISTEN | grep -E ':(423[4-9]|4284|4285) '`
+  printed nothing. `.github/` not touched. Not pushed.
+- One slip, cleaned up: a mistyped `cat >` in my shell created an empty file `D:\work\DigitalHub\dh-wdh-case.ts`
+  (outside every repository); I stopped that command and deleted the file (0 bytes, mine).
+
 Status: READY FOR TEST
