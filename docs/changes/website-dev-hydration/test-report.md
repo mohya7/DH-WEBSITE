@@ -474,4 +474,110 @@ Observations (no change requested):
 - A copied probe script, `website/manual-tmp.mjs`, was removed. `git status --short` was empty before I removed the worktree.
 - The process I stopped this round was my own `next dev` child, PID 60600. The Playwright `webServer` stopped its own servers. Nothing else was stopped.
 
+Round 2 verdict, kept as a note: APPROVED (no findings). Round 3 below replaces it.
+
+## Round 3
+
+- Tester: step 6, round 3, 6 December 2026.
+- Commit tested: `3719f858c3a076dae9a2ea838e1eea3e8f04e28f` (`change/website-dev-hydration`, PR #94).
+  - The code change is `20f5057`, which answers CodeQL alert 23 "Bad HTML filtering regexp" at `website/test/dev-preview.test.ts:96`, raised on the pushed head `f1ce78c`.
+  - The CI failures of the `API` and `Studio` jobs on `f1ce78c` (pinned mssql image digest gone from MCR) are outside this change. As instructed, I did not test or touch them.
+- Fresh checkout: `git worktree add --detach ../dh-platform-claude-website-dev-hydration-test3 3719f85`, then `npm ci` (EXIT 0). It was removed at the end (`git worktree remove --force`, EXIT 0).
+  The developer's worktree was not used for testing.
+- Logs: `C:\Users\alimo\AppData\Local\Temp\claude\52b9fb96b355b0f8\a92668fd-8674-447d-8680-8f378053d4ea\scratchpad\wdh-test3\` (`SCR3\` below).
+
+### 1. Scope of the change since the pushed head
+
+```
+$ git diff --stat f1ce78c 3719f85
+ .../website-dev-hydration/implementation.md        | 38 ++++++++++++++++++++++
+ website/test/dev-preview.test.ts                   |  5 +--
+ 2 files changed, 41 insertions(+), 2 deletions(-)
+```
+
+That is only the test helper and the record. `f1ce78c` itself, against `e715884` (the commit Round 2 approved), adds only `delivery-approval.md` and `test-report.md`.
+So the code under test equals Round 2's except for these 5 lines:
+
+```diff
+-const isRuntimeScript = (tag: string) => /\bsrc="\/_next\//.test(tag) || /\bid="_R_"/.test(tag) || tag === "<script>";
+-const scriptTags = (html: string) => html.match(/<script\b[^>]*>/g) ?? [];
++const isRuntimeScript = (tag: string) => /\bsrc="\/_next\//.test(tag) || /\bid="_R_"/.test(tag) || /^<script>$/i.test(tag);
++// Case-insensitive, so an upper-case <SCRIPT> tag is counted too (CodeQL js/bad-tag-filter, alert 23).
++const scriptTags = (html: string) => html.match(/<script\b[^>]*>/gi) ?? [];
+```
+
+### 2. Widens, does not weaken (P-6)
+
+Both helpers are used only in T1.2 (`dev-preview.test.ts:119-121`):
+`before = scriptTags(devPage).filter(t => !isRuntimeScript(t))`, `after = scriptTags(html)`, then `expect(before.length).toBe(12)` and `expect(after).toEqual(before)`.
+
+- `scriptTags` now also returns `<SCRIPT ...>` and mixed-case tags.
+  - `after` is not filtered, so any upper-case script tag left in the preview's output now appears in `after` and fails `toEqual`. Before the change it was invisible.
+  - That is strictly wider.
+- `isRuntimeScript`'s bare-tag test changes from `tag === "<script>"` to `/^<script>$/i`.
+  - It is still anchored to the whole tag. It only adds `<SCRIPT>` and its case variants, which the old `scriptTags` never returned, so nothing that was compared before is excluded now.
+  - It applies only to `before`, the dev input. The output side stays unfiltered.
+- No expected value changed: the count is still 12, and every `toContain`/`toMatch` is unchanged.
+
+### 3. Tests on 3719f85 (in `website/`)
+
+| Command | Exit | Output |
+| --- | --- | --- |
+| `npx vitest run test/dev-preview.test.ts` | 0 | `Test Files 1 passed (1)`, `Tests 21 passed (21)` |
+| `npm run typecheck` | 0 | no output |
+| `npm test` | 0 | `Test Files 28 passed (28)`, `Tests 524 passed \| 1 skipped (525)`. Afterwards `netstat -ano \| grep LISTEN \| grep -E ':(42[3-9][0-9]) '` printed nothing; only 4210 to 4212 remained, untouched |
+| `semgrep scan ... --config p/javascript --config p/typescript --config p/owasp-top-ten --config p/secrets website/test/dev-preview.test.ts website/src/dev/preview-html.ts` | 0 | results 0, errors 0 |
+| CodeQL | NOT RUN | `codeql` is not installed (`which codeql`: none). Covered by the `CodeQL` workflow (`.github/workflows/codeql.yml`) on PR #94, which must show alert 23 closed on the new head. |
+
+### 4. The developer's claim checked: upper- and mixed-case runtime shapes are refused, not served
+
+`SCR3\case.mts` calls the real `previewResponse` from `src/dev/preview-html.ts` (unchanged since Round 2).
+Each shape is injected into a page with one design script, with input status 200 and again with 404 (`npx tsx`, EXIT 0, log `SCR3\case.log`):
+
+| Shape injected | Result (200 and 404 alike) | Traces named |
+| --- | --- | --- |
+| none (clean page) | served, same status | — |
+| `<SCRIPT src="/_next/static/chunks/a.js" async="">` | **500** | a /_next/ URL, a Next chunk path |
+| `<Script src="/_next/static/chunks/main.js">` | **500** | same |
+| `<script SRC="/_next/...">` | **500** | same |
+| `<SCRIPT id="_R_">self.__next_r=...;var __nextHmrInitialVersion=...` | **500** | __next_r, __nextHmr, generic __next |
+| `<SCRIPT ID="_R_">(globalThis["TURBOPACK"]...` | **500** | the Turbopack runtime |
+| `<SCRIPT>(self.__next_f=...` and `<sCrIpT>self.__next_f.push(...)` | **500** | __next_f, generic __next |
+| `<SCRIPT>window.__NEXT_DATA__={}` | **500** | __NEXT_, generic __next |
+| `<LINK rel="preload" as="script" href="/_next/...">` | **500** | a /_next/ URL, a Next chunk path |
+| `<SCRIPT\nsrc="/_next/...">`, single-quoted `src`, unquoted `src` | **500** | a /_next/ URL, a Next chunk path |
+| `<SCRIPT src="/_NEXT/static/chunks/a.js">` (invented: no such Next path) | **500** | a Next chunk path |
+| `<!--$--><!--/$-->` | served; the marker is removed by the build's own strip | — |
+| `<SCRIPT>globalThis["turbopack"]=1</SCRIPT>` (invented, lower-case) | served | — |
+
+The claim holds. The build's removal patterns are case-sensitive, so upper-case runtime tags are not removed. They are then caught by the case-insensitive or path-based traces, and the page is refused with 500 naming the trace. No real Next runtime shape got through.
+The one served case, `globalThis["turbopack"]` in lower case, is not a shape Next emits. It loads no runtime code, because every runtime chunk lives under `/_next/` and that path is refused, so nothing can hydrate from it.
+I record it as an observation, not a finding. `src/dev/preview-html.ts` needs no change for alert 23, because the alert was in the test helper's tag counter, not in a filter that protects anything.
+
+### 5. Build-path checks: not re-run, with the reason
+
+No build-path file changed since Round 2. `git diff --stat e715884 3719f85` touches only `website/test/dev-preview.test.ts` and records.
+The test file is not imported by `next build`, `strip-runtime`, `write-seo`, `write-web-config` or `check-output`: T1.7 walks the build path and passes, and tests sit outside `src/`.
+So Round 2's results stand for this head:
+- `out/` byte-identical to c061465 (168 files default, 170 consent).
+- `test:browser` 29.
+- `compare:sections` 104/119 with 0 failures.
+- Design check (git ref) passes.
+- 8 of 8 `test:dev` runs passed.
+
+These are NOT RUN this round, by decision. CI's `website` job (snapshot build, design check), `website-browser` and `section-compare` jobs run them on PR #94.
+The `npm audit` results are unchanged: no `package.json` or lockfile changed.
+
+### Findings
+
+None at Blocker, Major or Minor.
+
+Observation (no change requested): the preview's traces do not name an invented lower-case `turbopack` inline global (section 4). It is not a Next shape and loads no runtime code.
+
+### Notes on my own run
+
+- No source edit. The probe script lives in the scratchpad only.
+- No server started other than the unchanged `npm test`'s own 4284/4285, which closed afterwards.
+- No process stopped. Worktree removed; `git worktree list` shows only the developer's worktree for this change.
+
 Verdict: APPROVED

@@ -1,5 +1,7 @@
 # website-dev-hydration delivery approval (gate 2)
 
+## Round 1 (head `e715884`)
+
 - Change: `website-dev-hydration`. Branch `change/website-dev-hydration`, head `e715884`, with the
   code last changed at `3a0bc63`. Worktree `D:\work\DigitalHub\dh-platform-claude-website-dev-hydration`.
   `git merge-base HEAD origin/rebuild/dotnet-platform` = `c061465`, which is still the tip of
@@ -12,14 +14,14 @@
   tested on a fresh detached checkout of `e715884`. `test-report.md` is untracked; the orchestrator
   commits it with this file. Delivery returns used: 1 of 2.
 
-## Decision
+### Decision
 
 Approved for the owner. The delivery matches the approved plan and meets C-1 to C-14. Every
 coverage row has evidence. The open items below are the ones that only CI on the pushed head, the
 owner, or the merge can close. This approval is a pipeline role. It is not the owner's confirmation
 that `AGENTS.md` requires, and it is not an owner decision under P-7.
 
-## What I verified myself
+### What I verified myself
 
 - **Scope.** `git diff --stat c061465...HEAD` lists 12 files: the six records and these six
   product files:
@@ -124,7 +126,7 @@ that `AGENTS.md` requires, and it is not an owner decision under P-7.
 - **Coverage.** Every row of `implementation.md`'s Round 3 coverage table has evidence, and the
   tester's Round 2 table verifies each one.
 
-## Open items
+### Open items
 
 - **CI on the final head.** The branch is not pushed, so there are no run ids yet. The pull request
   must show CI, Security and Workflow lint green on the pushed head before the owner merges
@@ -145,7 +147,7 @@ that `AGENTS.md` requires, and it is not an owner decision under P-7.
   confirms. The owner squash-merges, and the suites are re-run on `rebuild/dotnet-platform` after
   the merge.
 
-## Draft pull request description
+### Draft pull request description
 
 Title: `website-dev-hydration: Serve npm run dev pages without Next's client runtime`
 
@@ -308,5 +310,110 @@ For the owner's attention (no decision is required to merge):
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 ```
+
+Round 1 verdict (head `e715884`), kept as a note: APPROVED. Round 2 below covers the delta since the push.
+
+## Round 2 (head `3719f85`, PR #94)
+
+- Tech lead, gate 2 again, 6 December 2026. After Round 1 and the owner-confirmed push, PR #94 is
+  open at `f1ce78c` (`git ls-remote origin change/website-dev-hydration`). Head under review is
+  `3719f85`, local and not yet pushed. `origin/rebuild/dotnet-platform` is still `c061465`, so no
+  rebase is needed.
+- Records: `implementation.md` "Round 4" (`Status: READY FOR TEST`), and `test-report.md` "Round 3",
+  `Verdict: APPROVED` with no findings (uncommitted). Delivery returns used: 1 of 2.
+
+### Decision
+
+Approved. The delta answers the one CI failure that belongs to this change, without loosening a
+test, and changes nothing on the build or runtime path. The two other red checks are not this
+change's, but they block the merge (open items).
+
+### What I verified myself
+
+- **CI on `f1ce78c`**, from `gh pr view 94` and `gh run list`:
+  - Runs: CI `47645627867` (failure), CodeQL `47645627845`, Security `47645627912` and Workflow
+    lint `47645627905` (all success).
+  - Green: Website (typecheck, tests, design check, snapshot build), Website browser tests (default
+    and consent), Section comparison, Semgrep, both gitleaks jobs, both npm audits, NuGet, actionlint,
+    the Security gate self-test, CodeQL javascript-typescript and CodeQL csharp.
+  - Red, and this change's: the `CodeQL` code-scanning check, from alert 23.
+  - Red, and not this change's: API and Studio. `gh run view 47645627867 --log-failed` shows the
+    failure at "Initialize containers": `manifest for mcr.microsoft.com/mssql/server@sha256:4525e3ef...
+    not found: manifest unknown`. `git diff --stat c061465 HEAD -- .github` is empty, so this branch
+    does not touch the pinned digest.
+- **The delta.** `git diff --stat f1ce78c HEAD` lists `implementation.md` and
+  `website/test/dev-preview.test.ts` only, with 3 lines added and 2 removed in the test:
+  - `scriptTags` now matches `/<script[^>]*>/gi`;
+  - `isRuntimeScript`'s bare-tag check is now `/^<script>$/i`.
+
+  It widens T1.2, because an upper-case tag in the preview's output is now compared and would fail
+  `toEqual`. No expected value changed: the count is still 12. Nothing is weakened (P-6). The test
+  file is not on the build path (T1.7), so Round 1's `out/` identity, the browser checks and the 8
+  `test:dev` runs still hold. CI's Website, browser and section-comparison jobs are also green on
+  `f1ce78c`, whose code differs only in this test helper.
+- **Non-test code needs no change for the alert.** The alert is on the test's tag counter, not on a
+  filter that protects anything. Upper-case runtime shapes in served HTML are refused by the
+  case-insensitive and path-based traces with a named 500. The developer showed four shapes, and the
+  tester showed thirteen against the real `previewResponse`. The tester observed that an invented
+  lower-case `turbopack` global passes, but it is not a shape Next emits and it loads no runtime
+  code. I accept it as an observation.
+- **Commits (B-4).** `20f5057` and `3719f85` are prefixed `website-dev-hydration:`, imperative, and
+  each body says why and ends with the `Co-Authored-By` trailer. A red-first commit does not apply:
+  this is a test-helper fix, not a behaviour or security fix.
+- **Re-run by me at `3719f85`** in `website/`: `npx vitest run test/dev-preview.test.ts` gave
+  `Tests 21 passed (21)`, EXIT 0. The tester's Round 3 quotes `npm test` (524 passed, 1 skipped),
+  `typecheck` (EXIT 0) and Semgrep on the two files (0 results).
+- CodeQL was NOT RUN locally (not installed). The `CodeQL` check on the next push of PR #94 must show
+  alert 23 closed.
+
+### Open items (replace Round 1's list)
+
+- **Blocks the merge, not this change's:** the API and Studio CI jobs fail because the pinned mssql
+  image digest in `.github/workflows/ci.yml` no longer exists on MCR. The fix is the separate change
+  proposed to the owner. After it merges, this branch is rebased (B-3, C-3), and on the new head:
+  - steps 2 to 9 run again;
+  - CI must be fully green.
+- **On the next push of `3719f85` (or later):** the `CodeQL` check must pass with alert 23 closed,
+  and the run ids for every check must be quoted in the pull request (Definition of Done box 6).
+- **Carried from Round 1:**
+  - Ctrl+C stop of `npm run dev` NOT RUN;
+  - T2 local only, not in CI;
+  - the merge-queue position is the owner's;
+  - the owner squash-merges, and the suites re-run after the merge (box 10).
+
+### Does the PR #94 description need a change?
+
+Yes, in two places in "Tests and evidence". Nothing else changes: the What and why, the C-6
+paragraph on the 404s, Scope, Security impact, Owner decisions, the owner-attention items and the
+Definition of Done ticks stay as they are. Box 6 stays unticked.
+
+1. Replace the line `- **CI:** run ids on the final head: _to be added after push_.` with:
+
+   ```markdown
+   - **CI:**
+     - On `f1ce78c`: CI run 47645627867, CodeQL 47645627845, Security 47645627912, Workflow lint
+       47645627905.
+     - Green on `f1ce78c`: Website (typecheck, tests, design check, snapshot build), Website browser
+       tests (default and consent), Section comparison, Semgrep, gitleaks (PR and full history), npm
+       audit (website, studio), NuGet, actionlint, Security gate self-test, CodeQL
+       javascript-typescript and csharp.
+     - Failed on `f1ce78c`:
+       - `CodeQL`: alert 23, `js/bad-tag-filter` at `website/test/dev-preview.test.ts:96`, in a T1
+         test helper. Fixed in `20f5057`: the helper now matches `<script>` tags case-insensitively.
+         That widens T1.2, and no assertion is loosened. No non-test code changed: upper-case
+         runtime shapes in served HTML are already refused by the case-insensitive traces with a
+         named 500 (`test-report.md` Round 3).
+       - `API` and `Studio`: container initialisation failed, because the pinned mssql image digest
+         in `.github/workflows/ci.yml` is gone from MCR ("manifest unknown"). This branch does not
+         touch `.github/`. That is fixed by a separate change, and this branch is rebased onto it
+         before merge.
+     - Final head: run ids to be added after the next push.
+   ```
+
+2. Under **Red first**, add one line after the `6ef4ae7` item:
+
+   ```markdown
+     - `20f5057` (CodeQL alert 23, a test-helper fix; no behaviour change, so no red commit).
+   ```
 
 Verdict: APPROVED
