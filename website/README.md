@@ -47,7 +47,7 @@ deployed value is set at deploy (`docs/security-deployment.md`).
 | `webconfig` | Writes `out/web.config` from the redirects in the prepared content, with the one proxy rule to `PUBLIC_FORMS_API_URL` |
 | `check:output` | Checks `out/`, including that `web.config`, and prints the page count and every route |
 
-`npm run dev` runs the first three steps, then `next dev`. The dev server still runs Next's client runtime, which can undo the ported scripts' changes; check their behaviour against `out/` from `npm run build`.
+`npm run dev` runs the first three steps, then `scripts/dev-server.ts`: a dev preview that runs `next dev` on a private loopback port and serves the site in front of it. Each page's HTML goes through the build's own runtime strip (`src/build/strip-runtime.ts`) plus the dev-only removals in `src/dev/preview-html.ts`, so the browser gets no React or Next client code, nothing hydrates, and the ported scripts run in place, synchronously, as in `out/`. Pages are still rendered on request from current source, but there is no live reload: reload after an edit. A compile or render error (status 500 or above) passes through unchanged, so Next's error overlay still shows it. A page whose HTML still contains `__next` in any case after stripping is refused with a 500 that names the trace; the fix is a reviewed change to `src/dev/preview-html.ts`. It accepts only `-p`/`--port` (default `PORT`, else 3000) and `-H`/`--hostname` (default `127.0.0.1`, narrower than `next dev`'s `0.0.0.0`); any other argument, such as `--turbo`, stops it with a message. Known differences from `out/`, none of them runtime: dev omits the two Google Fonts `preconnect` links, omits React's `<!-- -->` text separators, and its 404 page has no `noindex` meta. `out/` from `npm run build` stays the reference for parity.
 
 ## Data layer — `src/content/`
 
@@ -141,7 +141,17 @@ old pages. The one permitted change is listed in `docs/phase-c-website.md`,
 ```bash
 npm test            # Vitest
 npm run typecheck   # tsc, including the compile-time checks in test/schema-types.test.ts
+npm run test:dev    # local only: dev-tests/ against npm run dev and out/ (needs npm run build first)
 ```
+
+`npm run test:dev` (`playwright.dev.config.ts`) runs `dev-tests/hydration.spec.ts`
+in two projects with the same checks: `dev`, against `npm run dev` on
+`WEBSITE_DEV_PORT` (default 4234), and `built`, against `out/` served by
+`tools/serve-built.mjs` on `WEBSITE_BUILT_PORT` (default 4237). It checks that no
+page logs a hydration or script-tag error, requests `/_next/`, or fails a request
+other than `/undefined` and `/favicon.ico` (both on the old site too), and that
+the home page's script work (intro, h1, hero canvases, services pin) is in place.
+It uses installed Chrome at 1440x900 with reduced motion off. It is not in CI.
 
 Browser checks run against the built output. Install Chromium once with
 `npx playwright install chromium`, or use installed Chrome by setting

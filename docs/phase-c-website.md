@@ -190,7 +190,7 @@ If neither is configured, the build **fails** with a clear message. No silent de
 | empty `<!--$--><!--/$-->` pairs | React's markers for hydration; they mark nothing |
 | `.txt` files and `/_next/` scripts | Fetched only by the runtime and client-side navigation. No page references them after the above |
 
-The output check fails the build if any page still has a trace of the runtime, if any `.txt` payload or `/_next/` file remains, or if any page's head tags, design set, title, sections, or image are missing from its static HTML. No component may use client-side effects or state to produce markup, and `"use client"` is allowed only in a listed set of files, each with its reason; `website/test/design.test.ts` ("static HTML only") enforces both. `npm run dev` still runs Next's runtime: check ported-script behaviour against `npm run build` output.
+The output check fails the build if any page still has a trace of the runtime, if any `.txt` payload or `/_next/` file remains, or if any page's head tags, design set, title, sections, or image are missing from its static HTML. No component may use client-side effects or state to produce markup, and `"use client"` is allowed only in a listed set of files, each with its reason; `website/test/design.test.ts` ("static HTML only") enforces both. `npm run dev` serves pages through a dev preview (`website/scripts/dev-server.ts`) that removes Next's runtime from each page as the build does, so nothing hydrates under dev either; it does not live-reload, and `npm run build` output stays the reference for ported-script behaviour and parity.
 
 ### Ported with changes
 
