@@ -314,6 +314,128 @@ describe("the dev preview server", () => {
   });
 });
 
+describe("the dev preview after an edit (revision 2, plan 2.6)", () => {
+  const servers: http.Server[] = [];
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()); })));
+  });
+  const listen = (server: http.Server) =>
+    new Promise<number>((resolve) => {
+      servers.push(server);
+      server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port));
+    });
+
+  const notFound = '<!DOCTYPE html><html lang="en"><head><title>Not found</title></head><body><main data-body-class=""><h1>Page not found</h1></main></body></html>';
+  const missingParam = '<!DOCTYPE html><html lang="en"><body><pre>Error: Page "/[[...path]]/page" is missing param</pre></body></html>';
+
+  /*
+   * A stub of next dev as plan 2.6 measured it: an unknown path answers 500 until
+   * "/" has rendered, then 404; an edit re-arms it. "/broken" is a render error
+   * that answers 500 every time, with a different body each time.
+   */
+  async function child(options: { warmUp?: "ok" | "close" | "hang" } = {}) {
+    const state = { armed: true, broken: 0, requests: [] as string[] };
+    const stub = http.createServer((req, res) => {
+      state.requests.push(`${req.method} ${req.url}`);
+      const url = req.url ?? "/";
+      if (url === "/") {
+        if (options.warmUp === "close") return req.socket.destroy();
+        if (options.warmUp === "hang") return;
+        state.armed = false;
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        return res.end(devPage);
+      }
+      if (url === "/broken") {
+        state.broken += 1;
+        res.writeHead(500, { "content-type": "text/html; charset=utf-8" });
+        return res.end(`${missingParam}<!-- render ${state.broken} -->`);
+      }
+      if (state.armed) {
+        res.writeHead(500, { "content-type": "text/html; charset=utf-8" });
+        return res.end(missingParam);
+      }
+      if (url === "/x.png") {
+        res.writeHead(404, { "content-type": "application/octet-stream" });
+        return res.end(Buffer.from([1, 2, 3]));
+      }
+      res.writeHead(404, { "content-type": "text/html; charset=utf-8" });
+      res.end(notFound);
+    });
+    const stubPort = await listen(stub);
+    const logged: string[] = [];
+    const previewPort = await listen(createPreviewServer({ upstreamPort: stubPort, log: (line) => logged.push(line), retryTimeoutMs: 300 }));
+    const send = async (path: string, method = "GET") => {
+      const res = await fetch(`http://127.0.0.1:${previewPort}${path}`, { method });
+      return { status: res.status, type: res.headers.get("content-type"), body: Buffer.from(await res.arrayBuffer()) };
+    };
+    return { state, logged, send, rearm: () => { state.armed = true; } };
+  }
+
+  it("T1.10 (a) answers an unknown path with next dev's own 404 after one warm-up and one retry, and logs the 500", async () => {
+    const { state, logged, send } = await child();
+    const res = await send("/favicon.ico");
+    expect(res.status).toBe(404);
+    expect(res.body.toString("utf8")).toBe(previewHtml(notFound).html);
+    expect(state.requests).toEqual(["GET /favicon.ico", "GET /", "GET /favicon.ico"]);
+    expect(logged).toEqual(["dev-server: next dev answered 500 for /favicon.ico; rendered / (200) and retried: 404"]);
+  });
+
+  it("T1.10 (b) retries again after the next edit: nothing is cached", async () => {
+    const { state, send, rearm } = await child();
+    expect((await send("/favicon.ico")).status).toBe(404);
+    rearm();
+    expect((await send("/nope")).status).toBe(404);
+    expect(state.requests).toEqual(["GET /favicon.ico", "GET /", "GET /favicon.ico", "GET /nope", "GET /", "GET /nope"]);
+  });
+
+  it("T1.10 (c) keeps a real render error at 500, with the retry's own body, after one warm-up and one retry", async () => {
+    const { state, logged, send } = await child();
+    const res = await send("/broken");
+    expect(res.status).toBe(500);
+    expect(res.body.toString("utf8")).toBe(`${missingParam}<!-- render 2 -->`);
+    expect(state.requests).toEqual(["GET /broken", "GET /", "GET /broken"]);
+    expect(logged).toEqual(["dev-server: next dev answered 500 for /broken; rendered / (200) and retried: 500"]);
+  });
+
+  it("T1.10 (d) never retries a POST", async () => {
+    const { state, logged, send } = await child();
+    expect((await send("/favicon.ico", "POST")).status).toBe(500);
+    expect(state.requests).toEqual(["POST /favicon.ico"]);
+    expect(logged).toEqual([]);
+  });
+
+  it("T1.10 (e) retries a non-HTML path the same way", async () => {
+    const { state, send } = await child();
+    const res = await send("/x.png");
+    expect(res.status).toBe(404);
+    expect(res.type).toBe("application/octet-stream");
+    expect(res.body.equals(Buffer.from([1, 2, 3]))).toBe(true);
+    expect(state.requests).toEqual(["GET /x.png", "GET /", "GET /x.png"]);
+  });
+
+  it("T1.10 (f) answers 502 naming the warm-up when next dev drops it, and does not retry", async () => {
+    const { state, logged, send } = await child({ warmUp: "close" });
+    const res = await send("/favicon.ico");
+    expect(res.status).toBe(502);
+    expect(res.type).toBe("text/plain; charset=utf-8");
+    const line = res.body.toString("utf8").trim();
+    expect(line.split("\n")).toHaveLength(1);
+    expect(line).toMatch(/^dev-server: warm-up GET \/ for \/favicon\.ico failed: /);
+    expect(state.requests).toEqual(["GET /favicon.ico", "GET /"]);
+    expect(logged).toEqual([line]);
+  });
+
+  it("T1.10 (g) answers 504 naming the warm-up when next dev does not answer in time", async () => {
+    const { state, logged, send } = await child({ warmUp: "hang" });
+    const res = await send("/nope");
+    expect(res.status).toBe(504);
+    const line = res.body.toString("utf8").trim();
+    expect(line).toMatch(/^dev-server: warm-up GET \/ for \/nope failed: no answer in 300 ms/);
+    expect(state.requests).toEqual(["GET /nope", "GET /"]);
+    expect(logged).toEqual([line]);
+  });
+});
+
 describe("the dev preview's arguments", () => {
   it("T1.9 accepts only the port and host, and refuses anything else", () => {
     expect(parseDevArgs(["-p", "4234"])).toEqual({ port: 4234 });
