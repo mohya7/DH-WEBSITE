@@ -1,5 +1,7 @@
 # website-dev-hydration plan approval (gate 1)
 
+## Round 1 (plan revision 1)
+
 - Change: `website-dev-hydration`. Branch `change/website-dev-hydration` at `c061465`
   (= `origin/rebuild/dotnet-platform`, checked with `git rev-parse` after `git fetch`), worktree
   `D:\work\DigitalHub\dh-platform-claude-website-dev-hydration`. The records are untracked.
@@ -13,7 +15,7 @@
 - Read in part: `docs/quality/refinement-plan-2026-10-28.md` lines 1-40 (goals, execution order)
   and line 269 (queue rule); `docs/changes/ISO-6/plan-approval.md` (shape of gate-1 conditions).
 
-## Decision
+### Decision
 
 Approved, under conditions C-1 to C-10 below. Where this file and `plan.md` differ, **this file
 wins**. The developer does not edit `plan.md`. A state that neither file foresees is a stop,
@@ -74,7 +76,7 @@ Reasons:
 - **The reviewer's two Minors are carried as conditions** (C-1, C-2), as the reviewer suggested,
   rather than spending the second plan return on them.
 
-## Evidence I ran
+### Evidence I ran
 
 ```
 $ git fetch -q origin; git rev-parse origin/rebuild/dotnet-platform
@@ -112,7 +114,7 @@ $ grep -n "^export" website/src/build/strip-runtime.ts
 60:export function stripRuntime      80:export function runtimeTracesIn
 ```
 
-## Conditions the developer must meet
+### Conditions the developer must meet
 
 - **C-1 (R2-m1, lifecycle timeout).** If the internal `next dev` port still accepts connections
   10 s after the tree kill, `scripts/dev-server.ts` prints the internal port and the child PID
@@ -157,7 +159,7 @@ $ grep -n "^export" website/src/build/strip-runtime.ts
   and carry the attribution trailer. The red-test commit precedes the commit that adds
   `src/dev/preview-html.ts`.
 
-## Reviewer Minors accepted
+### Reviewer Minors accepted
 
 - R2-m1 and R2-m2 are not left open: they are conditions C-1 and C-2.
 - Round 1's M1 and m1 to m6 are closed in revision 1; I accept the reviewer's Round 2 table.
@@ -167,7 +169,7 @@ $ grep -n "^export" website/src/build/strip-runtime.ts
 - I accept the dev-only cost of the generic `/__next/i` trace (an editor's post mentioning
   `__next` answers 500 under `npm run dev` only). It never reaches `out/`, and C-2 documents it.
 
-## Owner decisions
+### Owner decisions
 
 None is blocking. This approval is a pipeline role, not the owner's confirmation that `AGENTS.md`
 requires, and not an owner decision under P-7.
@@ -183,5 +185,160 @@ For the owner's attention at confirmation (not decisions this change waits on):
 - Merge queue: three non-draft pull requests are open (#88, #89, #90). The refinement plan pauses
   slot 2 for a day when the queue passes three (line 269). This change is in no slot; when its
   pull request opens, the owner decides where it goes in the merge order.
+
+Round 1 verdict, kept as a note: APPROVED. Round 2 below replaces its conditions.
+
+## Round 2 (plan revision 2)
+
+- Tech lead, gate 1 again, 6 December 2026. Branch `change/website-dev-hydration` at `d3b812c`.
+  `git fetch` then `git rev-parse origin/rebuild/dotnet-platform` and `git merge-base HEAD
+  origin/rebuild/dotnet-platform` both print `c061465fdd75b5d93c9581f90f886f5697c584c5`, so the
+  base has not moved. Open pull requests are still #88, #89, #90 (and draft #60).
+- Why it is back: `test-report.md` Round 1 is `Verdict: CHANGES NEEDED` (M-1 Major: `500
+  /favicon.ico` under `npm run dev` in 2 of 3 fresh T2 runs; m-1, m-2, m-3 Minor). The developer
+  fixed m-1 (`dc802ce`) and m-2 (red `c56a796`, fix `141df8d`) and stopped on M-1 with
+  `Status: BACK TO ARCHITECT` (`implementation.md` "Round 2"). The architect wrote revision 2
+  (uncommitted). `plan-review.md` Round 3 is `Verdict: APPROVED`, no Blocker or Major, Minors
+  R3-m1 to R3-m4. The precondition for gate 1 is met. Plan returns used: 1 of 2.
+- Read again: `plan.md` revision 2 in full and its diff (`git diff -- plan.md`), `plan-review.md`
+  Round 3, `test-report.md` findings M-1, m-1 to m-3, `implementation.md` Round 2, and this file's
+  Round 1.
+
+### Decision
+
+Approved, under conditions C-1 to C-14 below. They **replace** Round 1's C-1 to C-10: those that
+still hold are restated so that they point at revision 2's step numbers. Where this file and
+`plan.md` differ, this file wins. The developer does not edit `plan.md`. A state that neither
+file foresees is a stop, reported to the tech lead.
+
+Reasons:
+
+- **The cause is real and the fix is the right one.** I checked the code the cause rests on:
+  `website/src/app/[[...path]]/page.tsx` sets `export const dynamicParams = false;` and
+  `generateStaticParams()` returns only the site's routes, under `output: "export"`. `next dev`
+  answers any other path with 500 until a page has rendered, and again after each edit (plan 2.6,
+  measured on plain `next dev`, and reproduced by the developer as `500, 500, 200, 404`). The
+  current proxy passes every status of 500 or above straight through (`scripts/dev-server.ts`
+  `createPreviewServer`), so the browser saw it. Of the four options, the architect rejects the
+  right three: widening T2's allow-list weakens a red-first test (P-6); a hard-coded favicon answer
+  invents a response and leaves every other unknown path at 500; touching the catch-all or
+  `next.config.ts` is on the build path, which renders every page of `out/`. Warm-up and one retry,
+  in the preview only, returns `next dev`'s own 404, which is what `out/` and the old site give.
+- **It weakens nothing (P-6).** T2's allow-list is unchanged (two paths, 404 only), the fresh-run
+  count rises from one to five, and T1.10 is new and red first. A persistent render error is still
+  500 with Next's overlay (T1.10 (c)). The one behaviour that changes is a render error that
+  happens once and not on the retry: the browser no longer sees it, the terminal does. That is an
+  accepted, dev-only trade-off, and C-14 puts it in the README.
+- **It stays inside the owner's delegation and off the build path.** The change is in
+  `scripts/dev-server.ts`, its test, the README and the records. `git diff --name-only c061465
+  d3b812c` lists only files in plan section 4 and the records. No owner decision is needed: the
+  owner left the approach to the architect ("The fix approach is the architect's to choose"), and
+  the shipped `out/` does not change. Byte identity (step 5) is re-run on the final head.
+- **The four reviewer Minors are real, and I checked two in code.**
+  - R3-m2: `website/dev-tests/hydration.spec.ts` checks console errors against "status of 404" and
+    `allowedUrl`, but its failed-request check uses only `allowedUrl` (origin and pathname), so a
+    `500 /favicon.ico` would pass that check alone. Carried as C-12.
+  - R3-m3: Round 1's C-8 named "step 9" for the error-overlay check; in revision 2 that is step 10,
+    and step 9 is the new `curl` check. C-8 is restated below. Step 9 edits `src/content/site.ts`,
+    a build-path file, so clean-tree proof is C-13.
+  - R3-m1 and R3-m4 are carried as C-11 and C-14.
+  None needs another plan revision, so the second plan return is not spent on them.
+- **Order and conflicts are unchanged from Round 1.** The open pull requests' file sets still do not
+  overlap this change's files. GAP-11b would still change `out/` and `design.test.ts` if it merges
+  first; C-3 covers that.
+
+### Conditions the developer must meet (replace Round 1's)
+
+- **C-1 (R2-m1, lifecycle timeout).** Unchanged: if the internal `next dev` port still accepts
+  connections 10 s after the tree kill, `scripts/dev-server.ts` prints that port and the child PID
+  and exits non-zero. `implementation.md` quotes the code path. (The developer may cite Round 1's
+  quote if the code is unchanged.)
+- **C-2 (R2-m2, README on `__next`).** Unchanged: the README sentence that a page containing
+  `__next` in any case answers 500 naming the trace, fixed by a reviewed change to
+  `src/dev/preview-html.ts`.
+- **C-3 (base and rebase).** The "base" in step 5, and in step 4's
+  `git diff --quiet <base> HEAD -- website/design`, is `git merge-base HEAD
+  origin/rebuild/dotnet-platform` at the time of the run. Today that is `c061465`. The records name
+  the base SHA built. After any rebase, steps 2 to 9 run again on the new head.
+- **C-4 (scope).** Revision 2 adds code only to `scripts/dev-server.ts` (inside
+  `createPreviewServer`), tests only to `test/dev-preview.test.ts`, one README sentence (C-14),
+  and, for C-12 only, the failed-request check in `dev-tests/hydration.spec.ts`. Any change to
+  `src/build/*`, `src/app/*`, `next.config.ts`, `scripts/strip-runtime.ts`,
+  `scripts/check-output.ts`, `src/design/*`, `website/design/*`, `packages/blocks/*`, a workflow,
+  `tools/browser-suite/expected.json`, `design.test.ts`, `strip-runtime.test.ts` or a lockfile is a
+  stop, back to the architect. Any difference in step 5 is a stop. T2's allow-list stays at exactly
+  `/undefined` and `/favicon.ico`.
+- **C-5 (red first, P-4).** T1.10, including the C-11 case, is committed and shown failing on top of
+  `d3b812c` before the retry code exists. The red run is quoted (command, exit code, failing lines),
+  and at least T1.10 (a) must fail for the reason the plan gives (the 500 passed through).
+- **C-6 (owner-facing wording on the 404s).** Unchanged: `implementation.md` and the pull request
+  description name both remaining 404s (`/undefined` from `webgl-fluid-lib.js:1495`,
+  `/favicon.ico`), say they are on the old site and in `out/`, and say what fixing each would need.
+  They also say that the dev-only `500 /favicon.ico` (M-1) is fixed by the retry, so the favicon is
+  now a 404 in dev as in `out/`.
+- **C-7 (T2 browser context).** Unchanged: installed Chrome, 1440x900, `reducedMotion:
+  'no-preference'`, no touch. Bundled Chromium only after shown equal and quoted.
+- **C-8 (what gate 2 needs from the local checks; restated for revision 2's numbering).** T2 is
+  local-only, so gate 2 requires, on the final head:
+  - step 8: all five fresh `npm run test:dev` runs, both projects passing in each, with each run's
+    internal-port line, result line and any `dev-server: next dev answered 500 ...` lines, and the
+    `netstat` lines showing 4234, 4237 and the internal port closed after teardown;
+  - step 9: the `curl` output (`404` before any page; `404` for `/favicon.ico` and `/nope` after an
+    edit, with the matching retry log lines), and the headed-Chrome console after an edit holding
+    only the two 404s;
+  - step 10: the manual check, including the 500 with Next's error overlay through the real
+    `dev-server.ts`, the edit-and-reload check, and the ports closed after Ctrl+C.
+- **C-9 (ports and processes).** Unchanged: 4234 to 4239 only, shown free with `netstat -ano`
+  before use; stop only processes you started, by PID; never start, stop or reconfigure anything on
+  4210, 4211 or 4212.
+- **C-10 (commits, B-4).** Unchanged: subjects start with `website-dev-hydration:`, imperative, with
+  the attribution trailer; each red commit precedes its fix.
+- **C-11 (R3-m1, warm-up and retry failure modes).**
+  - A connection error on the warm-up `GET /` or on the retry answers 502 with a one-line
+    plain-text body naming the stage that failed (`warm-up` or `retry`) and the path. It is logged
+    on one line, like the retry line. It never turns into a success.
+  - Neither the warm-up nor the retry can hang without limit: each has a timeout, long enough for a
+    first compile of `/` (not under 60 s, and under the T2 `webServer` timeout of 180 s). On expiry
+    the preview answers 504 with the same one-line body and log. `implementation.md` names the value.
+  - The replay sends no request body.
+  - T1.10 gains a case where the stub closes the connection on `/`, giving 502 that names
+    `warm-up`, and the stub's request log shows no retry.
+- **C-12 (R3-m2, 404 only in both checks).** The failed-request check in
+  `dev-tests/hydration.spec.ts` also requires status 404 for the two allowed paths, so a `500
+  /favicon.ico` fails that check on its own. This tightens a test, which P-6 allows. Step 8's five
+  runs use the tightened spec.
+- **C-13 (R3-m3, clean tree after temporary edits).** After each temporary edit is reverted in
+  steps 9 and 10, `git status --short -- website/src packages/blocks/src` from the repository root
+  prints nothing, and that output is quoted. Step 5's head build runs on a tree where
+  `git status --short` shows nothing outside `docs/changes/website-dev-hydration/`, also quoted.
+- **C-14 (R3-m4, README on the retry).** The README sentence that revision 2 adds says that a 500
+  from `next dev` on GET or HEAD is retried once after rendering `/`, and that if the retry
+  succeeds, the first 500 appears only in the terminal, as
+  `dev-server: next dev answered 500 for <path>; rendered / (<status>) and retried: <status>`.
+
+### Reviewer Minors accepted
+
+- R3-m1 to R3-m4 are not left open: they are C-11, C-12, C-13 and C-14.
+- Round 1's acceptances stand: the three dev-against-production rendering differences of plan 2.5
+  (with 2.5's `noindex` wording now corrected in the plan and in the README, `dc802ce`), and the
+  dev-only cost of the generic `/__next/i` trace (C-2).
+- I accept the tester's m-3 handling in revision 2: step 4 uses the git-ref `npm run design:check`
+  that CI runs, plus `git diff --quiet` on `website/design`. The `--source-dir` form's exit 1 on
+  base and head alike (CRLF in the read-only checkout) is recorded as pre-existing and is not
+  counted as a pass. That is not a weakened gate: CI's own form still runs.
+- I accept the cost that concurrent unknown-path requests each trigger one extra render of `/`.
+  It is bounded at one warm-up and one retry per request, local only.
+
+### Owner decisions
+
+None is blocking. This approval is a pipeline role, not the owner's confirmation that `AGENTS.md`
+requires, and not an owner decision under P-7.
+
+For the owner's attention at confirmation (not decisions this change waits on), in addition to
+Round 1's three items:
+
+- Under `npm run dev`, a 500 from `next dev` on GET or HEAD is retried once after rendering `/`. A
+  render error that does not repeat on the retry shows in the terminal, not in the browser (C-14).
+  A render error that repeats still shows Next's error overlay.
 
 Verdict: APPROVED

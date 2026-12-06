@@ -119,4 +119,83 @@ No Blocker and no Major. Two Minors. The tech lead can carry both as gate 1 cond
 - **P-6.** No gate, guard, baseline or test is weakened. `design.test.ts`, `strip-runtime.test.ts`, `expected.json` and `check-output.ts` stay unchanged.
 - **Owner decisions.** None are needed. The `/__next/i` trade-off is dev-only, so it is not a behaviour change of the shipped site, and it does not require P-7.
 
+Round 2 verdict, kept as a note: APPROVED (R2-m1 and R2-m2 Minor, carried as gate 1 conditions C-1 and C-2). Round 3 below replaces it.
+
+## Round 3
+
+Reviewer: plan-reviewer (step 2), round 3. Plan reviewed: `plan.md` revision 2 (uncommitted; status "ready for plan review, round 3"). The change came back to step 1 from the developer (`implementation.md` Round 2, head `d3b812c`), after `test-report.md` Round 1 returned CHANGES NEEDED with M-1 Major (`500 /favicon.ico` in 2 of 3 fresh T2 runs), m-2 and m-3. I read the whole revised plan, the revision-2 diff (`git diff` on `plan.md`), the tester's M-1, m-2 and m-3, `plan-approval.md` (C-1 to C-10), and the code at `d3b812c` where the plan relies on it.
+
+### What revision 2 changes, and whether it is right
+
+**The cause (section 2.6).** I checked the cause against the code. `website/src/app/[[...path]]/page.tsx` sets `dynamicParams = false` (line 13) with `generateStaticParams` (line 22), under `output: "export"`. The tester's log line ("missing param ... required with output: export", `GET /favicon.ico 500`) is `next dev`'s own answer for a path outside the static params, and the plan's sequence (`500, 500, 200, 404`, and back to 500 after each source edit) is a measured, specific account. Option (3), touching the catch-all or `next.config.ts`, is correctly rejected: that route renders every page of `out/`. Options (1), widening T2's allow-list, and (4), warming `/` in the test only, are correctly rejected under P-6. Option (2) is correctly rejected because it hard-codes a path and makes up a response.
+
+**The fix (section 3, "Unknown-path 500").** I reviewed it against the coordinator's four questions.
+
+- **P-6: does it hide a real error or weaken a test?** No test is weakened. T2's allow-list stays at the same two paths, which must be 404s. 5.2 step 8 goes from one fresh run to five. T1.10 is new and red first, and (a) would fail on `d3b812c`, whose proxy passes every status of 500 or above straight through (`scripts/dev-server.ts:80-83`). Real errors still surface:
+  - A persistent render error is still 500, and the browser gets the second answer byte for byte, so Next's overlay still shows (T1.10 (c); prototype `/privacy-careers 500`).
+  - Every retry is logged with all three statuses, so the first 500 appears in the server output.
+
+  The one case that changes is a render error that happens once and not on the retry. The browser no longer sees it; only the log does (R3-m4).
+- **Is it bounded and non-caching?** Yes. Each incoming request gets at most one warm-up `GET /` and one retry. There is no loop, and T1.10 (c) asserts the exact request log `/broken`, `/`, `/broken`. Nothing is stored: T1.10 (b) re-arms the stub and sees a second retry. Concurrent unknown-path requests each cost one extra render of `/`, which is bounded at twice the work and is local-only. The failure modes of the warm-up and the retry themselves (a connection error, or a hang) are not specified (R3-m1).
+- **Does it go beyond the owner's delegation?** No. The behaviour is in `scripts/dev-server.ts` only, under `npm run dev`. The browser receives only `next dev`'s own answers, and the result, a 404 for an unknown path, is what `out/` and the old site give (2.4). Item (3) of the request ("fix it if it belongs to this change") covers a dev-only 500 that the preview itself passed through. No shipped behaviour changes, so P-7 is not engaged. Retrying is limited to GET and HEAD. I listed `src/app` (`[[...path]]`, `500`, `layout.tsx`, `not-found.tsx`, `privacy-careers/page.tsx`): there are no route handlers, so a retried GET has no side effect to repeat. POST is never retried (T1.10 (d)).
+- **Does anything reach the build path?** No. The change is confined to `scripts/dev-server.ts`, `test/dev-preview.test.ts`, the README and the records. T1.7 (a) to (c) still hold, and 5.2 step 5 (byte identity of `out/`) must be re-run on the final head, as the revision log says. Step 9 temporarily edits `src/content/site.ts`, which is on the build path, and reverts it with `git checkout --`. That is safe only if the revert is proven (R3-m3).
+
+**The other revision-2 items.**
+- 2.5 corrects the `noindex` wording and marks it as a correction, as the standard asks: the original stays and the correction is appended.
+- The `PORT` validation (m-2, `141df8d`) is reflected in section 3 and in a coverage row, and has its own red test (`c56a796`).
+- Step 4 now runs the git-ref `design:check` that CI runs (`ci.yml` website job), plus `git diff --quiet c061465 HEAD -- website/design`. This is not a weakened gate. The tester showed the `--source-dir` form exits 1 on base `c061465` as well (CRLF in the read-only checkout, test-report m-3), and the plan records it as pre-existing rather than counting it as a pass.
+
+### Earlier rounds still hold
+
+M1 and m1 to m6 from Round 1, and the Round 2 sound list, are unchanged in revision 2:
+- the `/__next/i` net and T1.5;
+- the T2 context and its two projects;
+- the tree kill;
+- `accept-encoding: identity`;
+- the T1.7 walk, including `next.config.ts`;
+- argument refusal (T1.9);
+- the exact counts in T1.1.
+
+Gate 1 conditions C-1 (lifecycle timeout) and C-2 (README sentence on `__next`) are not contradicted. The renumbering of 5.2 does affect C-8 (R3-m3).
+
+### Findings
+
+No Blocker and no Major. Four Minors. The tech lead can carry each as a gate 1 condition, as with C-1 and C-2. None needs another plan revision.
+
+**R3-m1. Minor. Section 3, "Unknown-path 500": the failure modes of the warm-up and the retry are not specified.**
+- What is wrong: the plan says what happens when the warm-up returns any status, but not what happens when the warm-up `GET /` or the retry gets a connection error, or never answers. The plan also does not say that the replay sends no request body. For GET and HEAD the body is empty, but the incoming stream has already been piped once.
+- What would satisfy me, as a condition:
+  - A connection error on the warm-up or on the retry answers 502 with a one-line plain-text body that names the stage that failed. It is logged like the retry line. It never hangs silently and never turns into a success.
+  - The replay sends no body.
+  - T1.10 gains one case with the stub closing the connection on `/`.
+
+**R3-m2. Minor. Section 5.1 T2 and 5.2 step 8 say the allow-list is "404 only", but the committed spec enforces that only for console messages.**
+- What is wrong: in `website/dev-tests/hydration.spec.ts`, the console check (line 71) requires "status of 404" for the allowed paths. The failed-request check (line 73) passes `allowedUrl(...)`, which compares only the origin and the pathname (lines 48-51). A `500 /favicon.ico` would therefore pass line 73 and be caught only by line 71. The plan's statement is true today only because both checks run.
+- What would satisfy me, as a condition: the failed-request check also requires status 404 for the two allowed paths. This tightens a test, which P-6 allows, so that each check enforces the plan's "404 only" on its own.
+
+**R3-m3. Minor. 5.2 renumbering, and the step 9 edit on a build-path file.**
+- What is wrong:
+  - The old step 9 (manual check) is now step 10. `plan-approval.md` C-8 still says "the step 9 manual check, including the 500 with Next's error overlay", which now points at the new curl step.
+  - Step 9 edits `src/content/site.ts`, which the build renders. It reverts the edit with `git checkout --`, but nothing proves the worktree is clean before step 5's head build or before commit.
+- What would satisfy me, as conditions:
+  - The tech lead's gate 1 record maps C-8 to steps 9 and 10.
+  - After each temporary edit in steps 9 and 10, `git status --short -- website/src packages/blocks/src` (from the repository root) prints nothing, and that output is quoted.
+  - Step 5's head build runs on a clean tree.
+
+**R3-m4. Minor. Section 3 and the README sentence: a render error that does not repeat is now hidden from the browser.**
+- What is wrong: before revision 2, any 500 reached the browser and Next's overlay. Now a GET whose first render fails and whose retry succeeds shows the page, and only the server log shows the 500. This is an accepted trade-off for a dev-only server, not a P-6 problem, because no test or gate changes and the log line names the path and all three statuses. But a developer who watches only the browser would not know.
+- What would satisfy me, as a condition: the README sentence that revision 2 adds says so. A 500 from `next dev` on GET or HEAD is retried once after rendering `/`. If the retry succeeds, the first 500 appears only in the terminal, as `dev-server: next dev answered 500 for <path>; rendered / (<status>) and retried: <status>`.
+
+### Checked in revision 2 and found sound
+
+- **Scope (B-8).** Still one topic: the 500 is a console error under `npm run dev` on the home page, which is the owner's item (1) to (3) territory. The section 4 file list is unchanged apart from the README sentence and T1.10, and the section 4 out-of-scope list still excludes every build-path file.
+- **Testability.**
+  - T1.10 is named and written red first against `d3b812c`. It covers the cold 500, the re-armed 500 (no cache), a persistent 500 (no loop, byte-for-byte second body), POST (no retry) and a non-HTML path.
+  - Step 9 is deterministic: it uses `curl` before any page and after an edit, with `MSYS_NO_PATHCONV=1` for the Git Bash path conversion the architect hit.
+  - Five fresh T2 runs on the real server back up the unit test with the browser's own favicon request.
+- **Ports.** Still 4234 to 4239. The architect's 4238 and 4239 prototypes are recorded as stopped. Never 4210 to 4212.
+- **Security.** No new route, dependency, secret or listener. The warm-up goes only to the fixed loopback child, so the proxy is still not an open proxy (T1.8 still holds).
+- **Rollback and risks.** Revert restores plain `next dev`. The two new risk rows (the unknown-path 500, and "the retry hides a real error, or loops") are specific, and each names its catch.
+- **Owner decisions.** None needed. The fix is within the approach the owner delegated ("The fix approach is the architect's to choose"), and the shipped `out/` is unchanged.
+
 Verdict: APPROVED
