@@ -43,6 +43,16 @@ export function parseDevArgs(argv: string[]): { port?: number; hostname?: string
   return result;
 }
 
+/** The public port: -p/--port, else PORT, else 3000, as `next dev` had. A PORT that is not a port stops it. */
+export function publicPort(args: { port?: number }, env: Record<string, string | undefined>): number {
+  if (args.port !== undefined) return args.port;
+  const value = env.PORT;
+  if (value === undefined) return 3000;
+  const port = Number(value);
+  if (!/^\d+$/.test(value) || port < 1 || port > 65535) throw new Error(`dev-server: PORT must be a port number from 1 to 65535, not ${JSON.stringify(value)}`);
+  return port;
+}
+
 /** Path and query only: the target host and port are fixed, never taken from the request. */
 function targetPath(url: string | undefined): string {
   try {
@@ -159,13 +169,14 @@ function stopTree(child: ChildProcess): void {
 
 async function main(): Promise<void> {
   let args: { port?: number; hostname?: string };
+  let port: number;
   try {
     args = parseDevArgs(process.argv.slice(2));
+    port = publicPort(args, process.env);
   } catch (error) {
     console.error((error as Error).message);
     process.exit(2);
   }
-  const port = args.port ?? Number(process.env.PORT ?? 3000);
   const hostname = args.hostname ?? "127.0.0.1";
   const internal = await freeLoopbackPort();
   const server = createPreviewServer({ upstreamPort: internal });
