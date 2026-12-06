@@ -10,7 +10,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPreviewServer, parseDevArgs } from "../scripts/dev-server";
+import { createPreviewServer, parseDevArgs, publicPort } from "../scripts/dev-server";
 import { stripRuntime } from "../src/build/strip-runtime";
 import { devRemovals, devRuntimeTraces, previewHtml, previewResponse } from "../src/dev/preview-html";
 
@@ -327,5 +327,14 @@ describe("the dev preview's arguments", () => {
     }
     expect(() => parseDevArgs(["-p"])).toThrow(/-p/);
     expect(() => parseDevArgs(["-p", "port"])).toThrow(/port/);
+  });
+
+  it("takes the port from -p, else PORT, else 3000, and refuses a PORT that is not a port", () => {
+    expect(publicPort({ port: 4234 }, { PORT: "5000" })).toBe(4234);
+    expect(publicPort({}, { PORT: "4235" })).toBe(4235);
+    expect(publicPort({}, {})).toBe(3000);
+    for (const bad of ["abc", "0", "70000", "42x4", ""]) {
+      expect(() => publicPort({}, { PORT: bad }), bad).toThrow(`dev-server: PORT must be a port number from 1 to 65535, not ${JSON.stringify(bad)}`);
+    }
   });
 });
